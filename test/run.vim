@@ -104,6 +104,25 @@ function! TestHighlight() abort
   call s:Equal(synIDattr(synID(4, 3, 1), 'name'), '', 'non-keyword stays plain')
   call s:Equal(synIDattr(synID(5, 3, 1), 'name'), 'oberonComment', 'nested comment region')
   call s:Equal(synIDattr(synID(15, 1, 1), 'name'), 'oberonKeyword', 'keyword on final line')
+
+  enew
+  setfiletype oberon
+  let dialect_words = ['ASSERT', 'WITH', 'LOOP', 'EXIT', 'EXTENSIBLE', 'LIMITED',
+        \ 'INTEGER', 'ABS']
+  call setline(1, dialect_words)
+  for word_index in range(len(dialect_words))
+    call s:Equal(synIDattr(synID(word_index + 1, 1, 1), 'name'), 'oberonKeyword',
+          \ dialect_words[word_index] . ' keyword highlight')
+  endfor
+
+  enew
+  setfiletype oberon
+  let string_line = '  s := "text"; END;'
+  call setline(1, [string_line, 'END.'])
+  call s:Equal(synIDattr(synID(1, stridx(string_line, 'END') + 1, 1), 'name'),
+        \ 'oberonKeyword', 'END after string is highlighted')
+  call s:Equal(synIDattr(synID(2, 1, 1), 'name'), 'oberonKeyword',
+        \ 'END after a string line is highlighted')
 endfunction
 
 function! TestFiletypeDetection() abort

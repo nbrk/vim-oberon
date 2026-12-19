@@ -1,4 +1,4 @@
-" Minimal Vim plugin for Oberon-07 projects.
+" Minimal Vim plugin for Oberon projects.
 
 if exists('g:loaded_oberon')
   finish

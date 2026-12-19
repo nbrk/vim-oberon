@@ -1,4 +1,4 @@
-" Lexical and declaration parser for Oberon-07 modules.
+" Lexical and declaration parser for Oberon modules.
 
 let s:keywords = {
       \ 'ARRAY': 1, 'BEGIN': 1, 'BY': 1, 'CASE': 1, 'CONST': 1, 'DIV': 1,

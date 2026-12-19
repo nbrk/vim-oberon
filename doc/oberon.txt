@@ -1,11 +1,11 @@
-*oberon.txt* Minimal Oberon-07 support for Vim
+*oberon.txt* Minimal Oberon support for Vim
 
 ==============================================================================
 INTRODUCTION
 ==============================================================================
 
 This plugin provides keyword highlighting, a module browser tree and qualified
-identifier completion for Oberon-07 projects. It uses only built-in Vim
+identifier completion for Oberon projects. It uses only built-in Vim
 features and supports .obn, .Mod, .mod and .ob2 files.
 
 ==============================================================================

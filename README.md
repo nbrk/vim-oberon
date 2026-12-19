@@ -1,6 +1,6 @@
 # vim-oberon
 
-A small Vim plugin for Oberon-07 projects. It uses only built-in Vim features
+A small Vim plugin for Oberon projects. It uses only built-in Vim features
 and does not require external plugins.
 
 ## Features

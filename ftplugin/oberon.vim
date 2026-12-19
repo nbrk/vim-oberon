@@ -1,4 +1,4 @@
-" Filetype settings for Oberon-07.
+" Filetype settings for Oberon.
 
 if exists('b:did_ftplugin')
   finish
