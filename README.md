@@ -1,30 +1,30 @@
 # vim-oberon
 
-Небольшой плагин Vim для проектов на Oberon-07. Использует только встроенные
-средства Vim и не требует внешних плагинов.
+A small Vim plugin for Oberon-07 projects. It uses only built-in Vim features
+and does not require external plugins.
 
-## Возможности
+## Features
 
-- Отключаемая подсветка ключевых слов только жирным стилем, без цветов.
-- Боковое дерево всех найденных модулей с экспортируемыми и приватными
-  объявлениями. Экспорты видны сразу, приватные объявления находятся в
-  сворачиваемой группе.
-- Дополнение экспортируемых идентификаторов после `модуль.`. По умолчанию
-  меню открывается автоматически после точки; ручной запуск — `CTRL-X CTRL-O`.
-- Поддержка файлов `.obn`, `.Mod`, `.mod` и `.ob2`.
+- Toggleable keyword highlighting using bold style only, without colors.
+- A sidebar tree of all discovered modules with exported and private
+  declarations. Exported declarations are shown immediately; private
+  declarations are placed in a collapsible group.
+- Completion of exported identifiers after `module.`. By default, the menu
+  opens automatically after a dot; invoke it manually with `CTRL-X CTRL-O`.
+- Support for `.obn`, `.Mod`, `.mod`, and `.ob2` files.
 
-## Установка
+## Installation
 
-Добавьте каталог плагина в `runtimepath`, например:
+Add the plugin directory to `runtimepath`, for example:
 
 ```vim
 set rtp+=/path/to/vim-oberon
 ```
 
-Для автоматической загрузки filetype и синтаксиса включите `filetype on` и
-`syntax on`.
+To load filetype detection and syntax highlighting automatically, enable
+`filetype on` and `syntax on`.
 
-## Настройки
+## Settings
 
 ```vim
 let g:oberon_highlight_keywords = 1
@@ -33,36 +33,46 @@ let g:oberon_tree_autoopen = 0
 let g:oberon_tree_width = 32
 ```
 
-`g:oberon_tree_autoopen = 1` открывает дерево при входе в Oberon-буфер.
+`g:oberon_tree_autoopen = 1` opens the tree when entering an Oberon buffer.
 
-## Команды
+## Commands
 
-- `:OberonHighlightToggle` — включить или отключить подсветку ключевых слов.
-- `:OberonCompletionToggle` — включить или отключить автодополнение.
-- `:OberonTree` — открыть боковое дерево.
-- `:OberonTreeToggle` — открыть или закрыть боковое дерево.
-- `:OberonRefresh` — перестроить индекс и дерево.
+- `:OberonHighlightToggle` — enable or disable keyword highlighting.
+- `:OberonCompletionToggle` — enable or disable completion.
+- `:OberonTree` — open the sidebar tree.
+- `:OberonTreeToggle` — open or close the sidebar tree.
+- `:OberonRefresh` — rebuild the index and tree.
 
-В дереве `Enter` или двойной клик переходят к объявлению, `za` сворачивает и
-раскрывает группы.
+In the tree, `Enter` or double-click jumps to a declaration, and `za` folds or
+unfolds groups.
 
-## Поиск модулей
+## Module Discovery
 
-Плагин повторяет правила OBNC: сначала ищет в текущем каталоге и каталогах из
-`OBNC_IMPORT_PATH`, затем в подкаталогах первого уровня. Подкаталог учитывается,
-если его имя начинается с имени модуля и модуль продолжается заглавной буквой.
-Расширения проверяются в порядке `.obn`, `.Mod`, `.mod`, `.ob2`.
+The plugin follows OBNC search rules: it first searches the current directory
+and directories in `OBNC_IMPORT_PATH`, then first-level subdirectories. A
+subdirectory is considered when the module name starts with the subdirectory
+name followed by an uppercase letter. Extensions are checked in the order
+`.obn`, `.Mod`, `.mod`, `.ob2`.
 
-Индекс обновляется при сохранении Oberon-файла, смене каталога и команде
-`:OberonRefresh`. Для открытых буферов используется их текущее содержимое.
+The index is updated when an Oberon file is saved, when the working directory
+changes, and when `:OberonRefresh` is run. Open buffers use their current
+contents.
 
-## Тестирование
+## Testing
 
-Требуются Vim и OBNC (`obnc`):
+Vim and OBNC (`obnc`) are required:
 
 ```sh
 make test
 ```
 
-`make test-obnc` проверяет, что фикстуры компилируются настоящим OBNC;
-`make test-vim` запускает headless-тесты плагина.
+`make test-obnc` verifies that the fixtures compile with real OBNC;
+`make test-vim` runs the plugin's headless tests.
+
+## Author
+
+Nikolay Burkov <nbrk@linklevel.net>
+
+## License
+
+BSD 3-Clause License. See [LICENSE](LICENSE).
