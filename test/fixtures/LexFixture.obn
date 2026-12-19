@@ -1,0 +1,15 @@
+MODULE LexFixture;
+
+CONST
+  Real* = 1;
+  (* Fake* = 2; *)
+  (* outer (* inner FakeTwo* = 3; *) still comment *)
+  Text* = "(* not a comment *)";
+
+TYPE
+  Box* = RECORD
+    value: INTEGER
+  END;
+
+BEGIN
+END LexFixture.

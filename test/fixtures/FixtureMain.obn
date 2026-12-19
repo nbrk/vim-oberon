@@ -1,0 +1,16 @@
+MODULE FixtureMain;
+
+IMPORT
+  Alias := FixtureMod,
+  LexFixture,
+  Out;
+
+VAR
+  x: INTEGER;
+
+BEGIN
+  x := Alias.ExportedProc(Alias.ExportedConst);
+  x := Alias.ExportedVar;
+  Out.Int(x, 0);
+  Out.Ln
+END FixtureMain.

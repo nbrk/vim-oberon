@@ -1,0 +1,24 @@
+" Minimal Vim plugin for Oberon-07 projects.
+
+if exists('g:loaded_oberon')
+  finish
+endif
+let g:loaded_oberon = 1
+
+let g:oberon_highlight_keywords = get(g:, 'oberon_highlight_keywords', 1)
+let g:oberon_completion = get(g:, 'oberon_completion', 1)
+let g:oberon_tree_autoopen = get(g:, 'oberon_tree_autoopen', 0)
+let g:oberon_tree_width = get(g:, 'oberon_tree_width', 32)
+
+augroup oberon
+  autocmd!
+  autocmd FileType oberon call oberon#setup#FileType()
+  autocmd BufWritePost *.obn,*.mod,*.Mod,*.ob2 call oberon#setup#BufferWritten(expand('<abuf>'))
+  autocmd DirChanged * call oberon#setup#Refresh()
+augroup END
+
+command! OberonHighlightToggle call oberon#setup#ToggleHighlight()
+command! OberonCompletionToggle call oberon#setup#ToggleCompletion()
+command! OberonTree call oberon#tree#Open()
+command! OberonTreeToggle call oberon#tree#Toggle()
+command! OberonRefresh call oberon#setup#Refresh()

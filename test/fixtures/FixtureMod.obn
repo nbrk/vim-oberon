@@ -1,0 +1,41 @@
+MODULE FixtureMod;
+
+CONST
+  ExportedConst* = 42;
+  HiddenConst = 7;
+
+TYPE
+  ExportedType* = RECORD
+    field: INTEGER;
+    nested: RECORD
+      inner: INTEGER
+    END
+  END;
+  HiddenType = ARRAY 3 OF INTEGER;
+
+VAR
+  ExportedVar*: INTEGER;
+  HiddenVar: INTEGER;
+
+PROCEDURE ExportedProc*(x: INTEGER): INTEGER;
+  VAR
+    local: INTEGER;
+
+  PROCEDURE Inner(y: INTEGER): INTEGER;
+  BEGIN
+    RETURN y + 1
+  END Inner;
+
+BEGIN
+  local := Inner(x);
+  RETURN local
+END ExportedProc;
+
+PROCEDURE HiddenProc;
+BEGIN
+  HiddenVar := 1
+END HiddenProc;
+
+BEGIN
+  HiddenVar := HiddenConst
+END FixtureMod.

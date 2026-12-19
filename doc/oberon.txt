@@ -1,0 +1,65 @@
+*oberon.txt* Minimal Oberon-07 support for Vim
+
+==============================================================================
+INTRODUCTION
+==============================================================================
+
+This plugin provides keyword highlighting, a module browser tree and qualified
+identifier completion for Oberon-07 projects. It uses only built-in Vim
+features and supports .obn, .Mod, .mod and .ob2 files.
+
+==============================================================================
+SETTINGS
+==============================================================================
+
+*g:oberon_highlight_keywords*
+  Set to 0 to disable bold keyword highlighting. Default: 1.
+
+*g:oberon_completion*
+  Set to 0 to disable completion after a dot. Default: 1.
+
+*g:oberon_tree_autoopen*
+  Set to 1 to open the tree when an Oberon buffer is entered. Default: 0.
+
+*g:oberon_tree_width*
+  Width of the tree window in columns. Default: 32.
+
+==============================================================================
+COMMANDS
+==============================================================================
+
+:OberonHighlightToggle
+  Toggle keyword highlighting for Oberon buffers.
+
+:OberonCompletionToggle
+  Toggle the automatic dot completion mapping.
+
+:OberonTree
+  Open and refresh the module tree.
+
+:OberonTreeToggle
+  Open or close the module tree.
+
+:OberonRefresh
+  Clear the metadata cache and refresh the module tree.
+
+==============================================================================
+TREE
+==============================================================================
+
+The tree lists modules found using the OBNC search rules: the current
+directory, OBNC_IMPORT_PATH and first-level library subdirectories. Exported
+declarations are shown directly; private declarations are grouped and start
+folded. Press Enter or double-click a declaration to jump to it, and use za to
+open or close a group.
+
+==============================================================================
+COMPLETION
+==============================================================================
+
+After typing a dot following an imported module or alias, Vim opens a menu of
+exported top-level identifiers. CTRL-X CTRL-O invokes the same completion
+manually. Completion is not activated in comments, strings or after unknown
+qualifiers.
+
+vim:tw=78:ts=8:ft=help:norl:
