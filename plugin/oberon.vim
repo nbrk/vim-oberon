@@ -12,6 +12,8 @@ let g:oberon_tree_width = get(g:, 'oberon_tree_width', 32)
 
 augroup oberon
   autocmd!
+  autocmd BufRead,BufNewFile *.obn,*.ob2 call oberon#setup#DetectFileType(0)
+  autocmd BufRead,BufNewFile *.mod,*.Mod,*.MOD call oberon#setup#DetectFileType(1)
   autocmd FileType oberon call oberon#setup#FileType()
   autocmd BufWritePost *.obn,*.mod,*.Mod,*.ob2 call oberon#setup#BufferWritten(expand('<abuf>'))
   autocmd DirChanged * call oberon#setup#Refresh()

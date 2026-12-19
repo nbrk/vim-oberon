@@ -100,9 +100,20 @@ endfunction
 function! TestHighlight() abort
   call s:Fixture('LexFixture.obn')
   call s:Equal(synIDattr(synID(1, 1, 1), 'name'), 'oberonKeyword', 'keyword highlight')
+  call s:Equal(synIDattr(synID(1, 1, 1), 'bold', 'cterm'), '1', 'keywords are bold')
   call s:Equal(synIDattr(synID(4, 3, 1), 'name'), '', 'non-keyword stays plain')
   call s:Equal(synIDattr(synID(5, 3, 1), 'name'), 'oberonComment', 'nested comment region')
   call s:Equal(synIDattr(synID(15, 1, 1), 'name'), 'oberonKeyword', 'keyword on final line')
+endfunction
+
+function! TestFiletypeDetection() abort
+  let temp = tempname() . '.mod'
+  call writefile(['MODULE Demo; BEGIN END Demo.'], temp)
+  execute 'edit ' . fnameescape(temp)
+  call s:Equal(&filetype, 'oberon', '.mod detected as Oberon')
+  call s:Equal(&omnifunc, 'oberon#completion#Complete', '.mod gets omnifunc')
+  call s:Check(exists('b:oberon_dot_map'), '.mod gets dot completion map')
+  call s:Equal(synIDattr(synID(1, 1, 1), 'name'), 'oberonKeyword', '.mod gets keyword highlight')
 endfunction
 
 function! TestCompletion() abort
@@ -175,12 +186,24 @@ function! TestToggles() abort
   call s:Equal(synIDattr(synID(1, 1, 1), 'name'), '', 'highlight toggle disables keywords')
   call oberon#setup#ToggleHighlight()
   call s:Equal(synIDattr(synID(1, 1, 1), 'name'), before_hl, 'highlight toggle restores keywords')
+
+  call s:Fixture('LexFixture.obn')
+  let hidden = bufnr('%')
+  execute 'edit ' . fnameescape(s:root . '/test/fixtures/FixtureMain.obn')
+  call oberon#setup#ToggleHighlight()
+  call s:Equal(getbufvar(hidden, '&syntax'), 'oberon', 'hidden buffer keeps syntax file')
+  call s:Equal(synIDattr(synID(1, 1, 1), 'name'), '', 'visible buffer hides keywords')
+  execute 'buffer ' . hidden
+  call s:Equal(synIDattr(synID(1, 1, 1), 'name'), '', 'hidden buffer hides keywords when shown')
+  call oberon#setup#ToggleHighlight()
+  call s:Equal(synIDattr(synID(1, 1, 1), 'name'), 'oberonKeyword', 'hidden buffer restores keywords')
 endfunction
 
 call TestParser()
 call TestPartialParser()
 call TestDiscovery()
 call TestHighlight()
+call TestFiletypeDetection()
 call TestCompletion()
 call TestTree()
 call TestToggles()
