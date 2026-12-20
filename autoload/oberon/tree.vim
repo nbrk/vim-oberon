@@ -46,6 +46,12 @@ function! s:AddLine(lines, items, ranges, text, item) abort
 endfunction
 
 function! s:Build() abort
+  let winid = s:TreeWindow()
+  if winid == 0
+    return
+  endif
+  let current = win_getid()
+  call win_gotoid(winid)
   let previous = s:CaptureState()
   let lines = []
   let items = []
@@ -89,12 +95,6 @@ function! s:Build() abort
     call add(module_ranges, {'start': module_start, 'end': len(lines), 'key': module_item.key})
   endfor
 
-  let winid = s:TreeWindow()
-  if winid == 0
-    return
-  endif
-  let current = win_getid()
-  call win_gotoid(winid)
   setlocal modifiable
   silent %delete _
   call setline(1, lines)
@@ -134,7 +134,7 @@ function! s:ApplyFolds(previous) abort
     endif
   endfor
   for range in b:oberon_tree_fold_ranges.module
-    let closed = get(a:previous.folds, range.key, 0)
+    let closed = get(a:previous.folds, range.key, 1)
     if closed
       call add(close_modules, range.start)
     endif
