@@ -55,6 +55,8 @@ borders and arrows.
 - `:OberonGraph` — open the dependency diagram overview.
 - `:OberonGraphHere` — show the current module and its direct dependencies
   and importers up to two hops away.
+- `:OberonArchitect` — preview a module sketch and create missing module
+  scaffolds in the current directory.
 - `:OberonCommentToggle` — comment or uncomment the current line or range.
 - `:OberonRefresh` — rebuild the index, tree, and open diagram.
 
@@ -62,6 +64,15 @@ In the tree, `Enter` or double-click jumps to a declaration, and `za` folds or
 unfolds groups. Procedure parameters are shown one per line below the
 procedure. Assign `:OberonCommentToggle` to a mapping or use it from visual
 mode with `:'<,'>OberonCommentToggle`; no key is bound by default.
+
+Write an architecture sketch using `Module --> Dependency` lines, optionally
+under a `Connections:` heading, select the lines in visual mode, and run
+`:OberonArchitect`. Without a range the command reads the whole current
+buffer. The plugin shows the diagram on a temporary preview, asks whether to
+implement the modules, and creates missing `.mod` files in the current
+directory. Existing modules with any supported extension are left untouched;
+the new modules contain an `IMPORT` clause for their dependencies. Self-imports
+and import cycles are rejected before the preview is shown.
 
 In the diagram, `Enter` or double-click follows the selected page, level group,
 cycle, portal, or module. `Backspace` returns to the previous diagram page.

@@ -5,8 +5,18 @@ let s:max_label_width = 36
 
 function! s:GraphWindow() abort
   for info in getwininfo()
-    if getbufvar(info.bufnr, 'oberon_graph', 0)
+    if getbufvar(info.bufnr, 'oberon_graph', 0) &&
+          \ !getbufvar(info.bufnr, 'oberon_graph_preview', 0)
       return info.winid
+    endif
+  endfor
+  return 0
+endfunction
+
+function! s:WindowFor(winid) abort
+  for info in getwininfo()
+    if info.winid == a:winid
+      return a:winid
     endif
   endfor
   return 0
@@ -14,7 +24,8 @@ endfunction
 
 function! s:FindSourceWindow(graphwin) abort
   for info in getwininfo()
-    if info.tabnr == tabpagenr() && info.winid != a:graphwin
+    if info.tabnr == tabpagenr() && info.winid != a:graphwin &&
+          \ !getbufvar(info.bufnr, 'oberon_graph', 0)
       return info.winid
     endif
   endfor
@@ -36,6 +47,19 @@ function! s:ConfigureBuffer() abort
   nnoremap <buffer> <silent> <BS> :call oberon#graph#Back()<CR>
 endfunction
 
+function! s:ConfigurePreviewBuffer() abort
+  setlocal buftype=nofile
+  setlocal bufhidden=wipe
+  setlocal noswapfile
+  setlocal nobuflisted
+  setlocal nowrap
+  setlocal cursorline
+  setlocal foldmethod=manual
+  setlocal nofoldenable
+  let b:oberon_graph = 1
+  let b:oberon_graph_preview = 1
+endfunction
+
 function! s:EnsureGraphWindow() abort
   let winid = s:GraphWindow()
   if winid != 0
@@ -45,6 +69,91 @@ function! s:EnsureGraphWindow() abort
   execute 'botright 18split ' . fnameescape(s:buffer_name)
   call s:ConfigureBuffer()
   return win_getid()
+endfunction
+
+function! s:OpenPreviewWindow() abort
+  let current = win_getid()
+  let height = max([5, min([18, &lines - 5])])
+  execute 'botright ' . height . 'new'
+  call s:ConfigurePreviewBuffer()
+  let previewwin = win_getid()
+  call win_gotoid(current)
+  return previewwin
+endfunction
+
+function! s:ClosePreviewWindow(winid) abort
+  if a:winid == 0 || !s:WindowFor(a:winid)
+    return
+  endif
+  let current = win_getid()
+  if current == a:winid
+    let source = s:FindSourceWindow(a:winid)
+    if source != 0
+      call win_gotoid(source)
+    endif
+  endif
+  let win_number = win_id2win(a:winid)
+  if win_number > 0
+    execute win_number . 'close!'
+  endif
+  if current != a:winid && win_id2win(current) > 0
+    call win_gotoid(current)
+  endif
+endfunction
+
+function! s:ArchitectureModel(spec) abort
+  let modules = sort(copy(a:spec.modules))
+  let internal_edges = []
+  let external_edges = []
+  let external_names = {}
+  let self_loops = {}
+  let module_set = {}
+  for module in modules
+    let module_set[module] = 1
+  endfor
+  for edge in a:spec.edges
+    let edge_data = {'from': edge.source, 'to': edge.target}
+    if has_key(module_set, edge.target)
+      call add(internal_edges, extend(copy(edge_data), {'external': 0}))
+      if edge.source ==# edge.target
+        let self_loops[edge.source] = 1
+      endif
+    else
+      let external_names[edge.target] = 1
+      call add(external_edges, extend(copy(edge_data), {'external': 1}))
+    endif
+  endfor
+  return s:BuildGraph(modules, internal_edges, external_edges,
+        \ external_names, self_loops)
+endfunction
+
+function! s:RenderArchitecture(spec, winid) abort
+  let model = s:ArchitectureModel(a:spec)
+  let blocks = []
+  for comp_id in sort(keys(model.comps))
+    if model.comps[comp_id].kind !=# 'external'
+      let block = s:MakeBlock(model.comps[comp_id])
+      let block.level = model.comps[comp_id].level
+      call add(blocks, block)
+    endif
+  endfor
+  call s:RenderBlocks('Architecture', blocks, model, 'root', a:winid,
+        \ 'Oberon Architect')
+endfunction
+
+function! oberon#graph#PreviewArchitecture(modules, edges) abort
+  let previewwin = s:OpenPreviewWindow()
+  call s:RenderArchitecture({'modules': copy(a:modules), 'edges': copy(a:edges)},
+        \ previewwin)
+  if win_id2win(previewwin) > 0
+    call win_gotoid(previewwin)
+    call cursor(1, 1)
+  endif
+  return previewwin
+endfunction
+
+function! oberon#graph#ClosePreview(winid) abort
+  call s:ClosePreviewWindow(a:winid)
 endfunction
 
 function! s:AddLine(lines, items, text, item) abort
@@ -160,13 +269,102 @@ function! s:CycleLabel(modules) abort
   return 'Cycle {' . join(a:modules[0:2], ', ') . ', +' . (len(a:modules) - 3) . '}'
 endfunction
 
+function! s:BuildGraph(modules, internal_edges, external_edges, external_names, self_loops) abort
+  let modules = copy(a:modules)
+  let module_set = {}
+  for module in modules
+    let module_set[module] = 1
+  endfor
+
+  let adjacency = {}
+  for module in modules
+    let adjacency[module] = []
+  endfor
+  for edge in a:internal_edges
+    call add(adjacency[edge.from], edge.to)
+  endfor
+
+  let module_comp = {}
+  let comps = {}
+  let sccs = s:Sccs(modules, adjacency)
+  for scc in sccs
+    let is_cycle = len(scc) > 1 || has_key(a:self_loops, scc[0])
+    let comp_id = is_cycle ? 'cycle:' . join(scc, ',') : 'module:' . scc[0]
+    let comp = {
+          \ 'id': comp_id, 'kind': is_cycle ? 'cycle' : 'module',
+          \ 'modules': copy(scc), 'label': is_cycle ? s:CycleLabel(scc) : scc[0],
+          \ 'level': 0, 'page_key': ''}
+    let comps[comp_id] = comp
+    for module in scc
+      let module_comp[module] = comp_id
+    endfor
+  endfor
+
+  let comp_out = {}
+  let comp_in = {}
+  for comp_id in keys(comps)
+    let comp_out[comp_id] = []
+    let comp_in[comp_id] = []
+  endfor
+  for edge in a:internal_edges
+    let from = module_comp[edge.from]
+    let to = module_comp[edge.to]
+    if from !=# to
+      call s:AddCompEdge(comp_out, comp_in, from, to)
+    endif
+  endfor
+
+  let external_ids = []
+  for name in sort(keys(a:external_names))
+    let comp_id = 'external:' . name
+    let comps[comp_id] = {
+          \ 'id': comp_id, 'kind': 'external', 'modules': [],
+          \ 'label': '<' . name . '>', 'level': 0, 'page_key': 'external'}
+    let comp_out[comp_id] = []
+    let comp_in[comp_id] = []
+    call add(external_ids, comp_id)
+  endfor
+  for edge in a:external_edges
+    let from = module_comp[edge.from]
+    let to = 'external:' . edge.to
+    call s:AddCompEdge(comp_out, comp_in, from, to)
+  endfor
+
+  call s:CalculateLevels(comps, comp_out, comp_in)
+
+  let all_edges = []
+  for edge in a:internal_edges
+    call add(all_edges, {
+          \ 'from_module': edge.from, 'to_module': edge.to,
+          \ 'from_comp': module_comp[edge.from], 'to_comp': module_comp[edge.to],
+          \ 'external': 0})
+  endfor
+  for edge in a:external_edges
+    call add(all_edges, {
+          \ 'from_module': edge.from, 'to_module': edge.to,
+          \ 'from_comp': module_comp[edge.from], 'to_comp': 'external:' . edge.to,
+          \ 'external': 1})
+  endfor
+
+  let pages = s:BuildPages(modules, comps, comp_out, comp_in, external_ids)
+  for page in pages
+    for comp_id in page.comps
+      let comps[comp_id].page_key = page.key
+    endfor
+  endfor
+
+  return {
+        \ 'modules': modules, 'module_set': module_set, 'module_comp': module_comp,
+        \ 'comps': comps, 'comp_out': comp_out, 'comp_in': comp_in,
+        \ 'edges': all_edges, 'pages': pages, 'self_loops': a:self_loops}
+endfunction
+
 function! s:BuildModel() abort
   let modules = oberon#index#ModuleNames()
   let module_set = {}
   for module in modules
     let module_set[module] = 1
   endfor
-
   let internal_edges = []
   let external_edges = []
   let external_names = {}
@@ -196,87 +394,8 @@ function! s:BuildModel() abort
     endfor
   endfor
 
-  let adjacency = {}
-  for module in modules
-    let adjacency[module] = []
-  endfor
-  for edge in internal_edges
-    call add(adjacency[edge.from], edge.to)
-  endfor
-
-  let module_comp = {}
-  let comps = {}
-  let sccs = s:Sccs(modules, adjacency)
-  for scc in sccs
-    let is_cycle = len(scc) > 1 || has_key(self_loops, scc[0])
-    let comp_id = is_cycle ? 'cycle:' . join(scc, ',') : 'module:' . scc[0]
-    let comp = {
-          \ 'id': comp_id, 'kind': is_cycle ? 'cycle' : 'module',
-          \ 'modules': copy(scc), 'label': is_cycle ? s:CycleLabel(scc) : scc[0],
-          \ 'level': 0, 'page_key': ''}
-    let comps[comp_id] = comp
-    for module in scc
-      let module_comp[module] = comp_id
-    endfor
-  endfor
-
-  let comp_out = {}
-  let comp_in = {}
-  for comp_id in keys(comps)
-    let comp_out[comp_id] = []
-    let comp_in[comp_id] = []
-  endfor
-  for edge in internal_edges
-    let from = module_comp[edge.from]
-    let to = module_comp[edge.to]
-    if from !=# to
-      call s:AddCompEdge(comp_out, comp_in, from, to)
-    endif
-  endfor
-
-  let external_ids = []
-  for name in sort(keys(external_names))
-    let comp_id = 'external:' . name
-    let comps[comp_id] = {
-          \ 'id': comp_id, 'kind': 'external', 'modules': [],
-          \ 'label': '<' . name . '>', 'level': 0, 'page_key': 'external'}
-    let comp_out[comp_id] = []
-    let comp_in[comp_id] = []
-    call add(external_ids, comp_id)
-  endfor
-  for edge in external_edges
-    let from = module_comp[edge.from]
-    let to = 'external:' . edge.to
-    call s:AddCompEdge(comp_out, comp_in, from, to)
-  endfor
-
-  call s:CalculateLevels(comps, comp_out, comp_in)
-
-  let all_edges = []
-  for edge in internal_edges
-    call add(all_edges, {
-          \ 'from_module': edge.from, 'to_module': edge.to,
-          \ 'from_comp': module_comp[edge.from], 'to_comp': module_comp[edge.to],
-          \ 'external': 0})
-  endfor
-  for edge in external_edges
-    call add(all_edges, {
-          \ 'from_module': edge.from, 'to_module': edge.to,
-          \ 'from_comp': module_comp[edge.from], 'to_comp': 'external:' . edge.to,
-          \ 'external': 1})
-  endfor
-
-  let pages = s:BuildPages(modules, comps, comp_out, comp_in, external_ids)
-  for page in pages
-    for comp_id in page.comps
-      let comps[comp_id].page_key = page.key
-    endfor
-  endfor
-
-  return {
-        \ 'modules': modules, 'module_set': module_set, 'module_comp': module_comp,
-        \ 'comps': comps, 'comp_out': comp_out, 'comp_in': comp_in,
-        \ 'edges': all_edges, 'pages': pages, 'self_loops': self_loops}
+  return s:BuildGraph(modules, internal_edges, external_edges,
+        \ external_names, self_loops)
 endfunction
 
 function! s:AddCompEdge(comp_out, comp_in, from, to) abort
@@ -906,17 +1025,21 @@ function! s:AssignLevels(adjacency, blocks) abort
   return levels
 endfunction
 
-function! s:RenderBlocks(title, blocks, model, mode) abort
+function! s:RenderBlocks(title, blocks, model, mode, winid, header) abort
   let chars = s:Chars()
   let lines = []
   let items = []
   let blocks = s:BlocksWithLevels(a:blocks, a:model)
-  call s:AddLine(lines, items, 'Oberon Graph: ' . a:title, {})
-  call s:AddLine(lines, items, 'Enter: open  Backspace: back', {})
+  call s:AddLine(lines, items, a:header . ': ' . a:title, {})
+  if a:header ==# 'Oberon Graph'
+    call s:AddLine(lines, items, 'Enter: open  Backspace: back', {})
+  else
+    call s:AddLine(lines, items, 'Preview only; no files changed', {})
+  endif
   call s:AddLine(lines, items, '', {})
   if empty(blocks)
     call s:AddLine(lines, items, '  (none)', {})
-    call s:RenderBuffer(lines, items)
+    call s:RenderBuffer(lines, items, a:winid)
     return
   endif
 
@@ -1239,10 +1362,10 @@ function! s:RenderBlocks(title, blocks, model, mode) abort
 
   call s:AddPortalLines(lines, items, portals, a:model, chars)
 
-  call s:RenderBuffer(lines, items)
+  call s:RenderBuffer(lines, items, a:winid)
 endfunction
 
-function! s:RenderOverview(model) abort
+function! s:RenderOverview(model, winid) abort
   let chars = s:Chars()
   let lines = []
   let items = []
@@ -1290,7 +1413,7 @@ function! s:RenderOverview(model) abort
           \  'target_page': edge.target, 'target_comp': ''})
   endfor
 
-  call s:RenderBuffer(lines, items)
+  call s:RenderBuffer(lines, items, a:winid)
 endfunction
 
 function! s:ModuleItem(module, key_prefix) abort
@@ -1300,7 +1423,7 @@ function! s:ModuleItem(module, key_prefix) abort
         \ 'file': oberon#index#FindModule(a:module)}
 endfunction
 
-function! s:RenderCyclePage(comp, model) abort
+function! s:RenderCyclePage(comp, model, winid) abort
   let chars = s:Chars()
   let lines = []
   let items = []
@@ -1386,10 +1509,10 @@ function! s:RenderCyclePage(comp, model) abort
           \  'target_page': edge.target_page, 'target_comp': edge.from_comp})
   endfor
 
-  call s:RenderBuffer(lines, items)
+  call s:RenderBuffer(lines, items, a:winid)
 endfunction
 
-function! s:RenderExternalPage(model) abort
+function! s:RenderExternalPage(model, winid) abort
   let chars = s:Chars()
   let lines = []
   let items = []
@@ -1404,7 +1527,7 @@ function! s:RenderExternalPage(model) abort
   endfor
   if empty(externals)
     call s:AddLine(lines, items, 'No unresolved imports.', {})
-    call s:RenderBuffer(lines, items)
+    call s:RenderBuffer(lines, items, a:winid)
     return
   endif
 
@@ -1437,11 +1560,11 @@ function! s:RenderExternalPage(model) abort
             \  'target_page': edge.target_page, 'target_comp': edge.from_comp})
     endfor
   endfor
-  call s:RenderBuffer(lines, items)
+  call s:RenderBuffer(lines, items, a:winid)
 endfunction
 
-function! s:RenderBuffer(lines, items) abort
-  let winid = s:GraphWindow()
+function! s:RenderBuffer(lines, items, winid) abort
+  let winid = a:winid
   if winid == 0
     return
   endif
@@ -1523,12 +1646,12 @@ function! s:RenderPage(page_key, focus_key) abort
   let b:oberon_graph_page = page_key
 
   if page_key ==# 'overview'
-    call s:RenderOverview(b:oberon_graph_model)
+    call s:RenderOverview(b:oberon_graph_model, winid)
   elseif page_key ==# 'external'
-    call s:RenderExternalPage(b:oberon_graph_model)
+    call s:RenderExternalPage(b:oberon_graph_model, winid)
   elseif page_key =~# '^cycle:'
     let comp = b:oberon_graph_model.comps[strpart(page_key, 6)]
-    call s:RenderCyclePage(comp, b:oberon_graph_model)
+    call s:RenderCyclePage(comp, b:oberon_graph_model, winid)
   else
     let page = s:PageFor(page_key)
     let blocks = s:BlocksForComps(page.comps, b:oberon_graph_model)
@@ -1539,7 +1662,8 @@ function! s:RenderPage(page_key, focus_key) abort
         let blocks = s:SummarizeByLevel(blocks, page_key, b:oberon_graph_model)
       endif
     endif
-    call s:RenderBlocks(page.title, blocks, b:oberon_graph_model, page.mode)
+    call s:RenderBlocks(page.title, blocks, b:oberon_graph_model, page.mode, winid,
+          \ 'Oberon Graph')
   endif
   call s:RestoreCursor(focus_key)
   if current != winid && win_id2win(current) > 0

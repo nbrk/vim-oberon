@@ -598,6 +598,143 @@ function! TestCommentToggle() abort
   call s:Equal(getline(1), 'plain text', 'non-Oberon buffer is unchanged')
 endfunction
 
+function! TestArchitectValidation() abort
+  call s:ResetGraphFixture()
+  let temp = tempname()
+  call mkdir(temp, 'p')
+  let previous = getcwd()
+  let previous_confirm = get(g:, 'oberon_test_confirm', -1)
+  try
+    execute 'cd ' . fnameescape(temp)
+    let g:oberon_test_confirm = 1
+    for sketch in [
+          \ ['MODULE A;', 'A --> A'],
+          \ ['MODULE A;', 'A --> B', 'B --> A'],
+          \ ['A --> BEGIN'],
+          \ ['not a connection'],
+          \ ['']]
+      enew!
+      call setline(1, sketch)
+      let command = 'OberonArchitect'
+      let output = execute(command)
+      call s:Check(output =~# 'Oberon architect:', 'architect rejects invalid sketch ' . string(sketch))
+      call s:Check(empty(readdir(temp)), 'architect leaves files untouched for invalid sketch')
+    endfor
+  finally
+    if previous_confirm == -1
+      unlet! g:oberon_test_confirm
+    else
+      let g:oberon_test_confirm = previous_confirm
+    endif
+    execute 'cd ' . fnameescape(previous)
+  endtry
+endfunction
+
+function! TestArchitectPreviewAndCreate() abort
+  call s:ResetGraphFixture()
+  let temp = tempname()
+  call mkdir(temp, 'p')
+  let previous = getcwd()
+  let previous_confirm = get(g:, 'oberon_test_confirm', -1)
+  let previous_ascii = g:oberon_graph_ascii
+  try
+    execute 'cd ' . fnameescape(temp)
+    enew!
+    call setline(1, [
+          \ 'Connections:',
+          \ '  MyMod --> Base',
+          \ '  OtherMod --> Base',
+          \ '  Prog --> Zeta',
+          \ '  Prog --> MyMod',
+          \ '  Prog --> Alpha'])
+    let g:oberon_test_confirm = 1
+    execute '2,6OberonArchitect'
+    let files = sort(readdir(temp))
+    call s:Equal(files, ['Alpha.mod', 'Base.mod', 'MyMod.mod', 'OtherMod.mod',
+          \ 'Prog.mod', 'Zeta.mod'],
+          \ 'architect creates every missing module')
+    call s:Equal(readfile(temp . '/Base.mod'), [
+          \ 'MODULE Base;', '', 'BEGIN', 'END Base.'], 'architect creates a leaf module')
+    call s:Equal(readfile(temp . '/MyMod.mod'), [
+          \ 'MODULE MyMod;', '', 'IMPORT Base;', '', 'BEGIN', 'END MyMod.'],
+          \ 'architect adds sorted import clause')
+    call s:Equal(readfile(temp . '/Prog.mod'), [
+          \ 'MODULE Prog;', '', 'IMPORT Alpha, MyMod, Zeta;', '', 'BEGIN',
+          \ 'END Prog.'], 'architect sorts imports of every dependent')
+
+    call writefile(['MODULE Existing;'], temp . '/Existing.obn')
+    call writefile(['MODULE Base; (* keep *)', 'END Base.'], temp . '/Base.mod')
+    enew!
+    call setline(1, ['Existing --> Base'])
+    execute 'OberonArchitect'
+    call s:Check(filereadable(temp . '/Existing.obn'), 'architect detects existing obn module')
+    call s:Check(!filereadable(temp . '/Existing.mod'), 'architect does not duplicate existing obn module')
+    call s:Equal(readfile(temp . '/Base.mod'), [
+          \ 'MODULE Base; (* keep *)', 'END Base.'], 'architect never overwrites existing files')
+
+    call delete(temp . '/Prog.mod')
+    for extension in ['.ob2', '.Mod']
+      call delete(temp . '/Prog' . extension)
+      call writefile(['MODULE Prog;'], temp . '/Prog' . extension)
+      enew!
+      call setline(1, ['Prog --> Base'])
+      execute 'OberonArchitect'
+      call s:Check(!filereadable(temp . '/Prog.mod'),
+            \ 'architect skips existing ' . extension . ' module')
+      call delete(temp . '/Prog' . extension)
+    endfor
+
+    let g:oberon_test_confirm = 0
+    enew!
+    call setline(1, ['Declined --> Base'])
+    let before = sort(readdir(temp))
+    execute 'OberonArchitect'
+    call s:Equal(sort(readdir(temp)), before, 'architect decline creates no files')
+    call s:Check(len(getwininfo()) == 1, 'architect closes preview after decline')
+
+    call writefile(['MODULE ExistingProject; END ExistingProject.'],
+          \ temp . '/ExistingProject.obn')
+    execute 'edit ' . fnameescape(temp . '/ExistingProject.obn')
+    setfiletype oberon
+    OberonGraph
+    let regular_graphwin = filter(getwininfo(),
+          \ 'getbufvar(v:val.bufnr, "oberon_graph", 0)')[0].winid
+    call win_gotoid(regular_graphwin)
+    execute 'botright new'
+    let sourcewin = win_getid()
+    call setline(1, ['NewProject --> ExistingProject'])
+    let g:oberon_test_confirm = 1
+    execute 'OberonArchitect'
+    call s:Check(win_id2win(regular_graphwin) > 0,
+          \ 'architect preview does not replace an open graph')
+    call s:Check(filereadable(temp . '/NewProject.mod'),
+          \ 'architect works while the regular graph is open')
+    call s:Check(bufname('%') ==# '' && win_getid() == sourcewin,
+          \ 'architect closes only its preview with a regular graph open')
+
+    let g:oberon_graph_ascii = 1
+    let previewwin = oberon#graph#PreviewArchitecture(
+          \ ['Base', 'MyMod'], [{'source': 'MyMod', 'target': 'Base'}])
+    call win_gotoid(previewwin)
+    let diagram = join(getline(1, '$'), "\n")
+    call s:Check(diagram =~# 'Oberon Architect: Architecture', 'architect preview uses temporary graph title')
+    call s:Check(diagram =~# 'MyMod' && diagram =~# 'Base' && diagram =~# '->',
+          \ 'architect preview draws modules and dependency arrows')
+    call s:Check(diagram !~# '─\|│\|┌\|┐\|└\|┘', 'architect preview honors ascii setting')
+    let before_preview = len(getwininfo())
+    call oberon#graph#ClosePreview(previewwin)
+    call s:Check(len(getwininfo()) < before_preview, 'architect preview window closes cleanly')
+  finally
+    let g:oberon_graph_ascii = previous_ascii
+    if previous_confirm == -1
+      unlet! g:oberon_test_confirm
+    else
+      let g:oberon_test_confirm = previous_confirm
+    endif
+    execute 'cd ' . fnameescape(previous)
+  endtry
+endfunction
+
 function! TestToggles() abort
   call s:Fixture('FixtureMain.obn')
   let before = exists('b:oberon_dot_map')
@@ -637,6 +774,8 @@ call TestGraphSharedTrunks()
 call TestGraphDirectVerticalEdges()
 call TestToggles()
 call TestCommentToggle()
+call TestArchitectValidation()
+call TestArchitectPreviewAndCreate()
 
 if empty(s:failures)
   call writefile(['OK: ' . s:checks . ' checks passed'], '/dev/stdout')
