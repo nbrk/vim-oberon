@@ -65,9 +65,10 @@ mode with `:'<,'>OberonCommentToggle`; no key is bound by default.
 
 In the diagram, `Enter` or double-click follows the selected page, level group,
 cycle, portal, or module. `Backspace` returns to the previous diagram page.
-`OberonGraphHere` places the current module in a two-hop neighbourhood. Pages
-larger than `g:oberon_graph_max_blocks` first show level groups; entering a
-group shows its modules and links to modules on other pages.
+Dependencies are drawn as arrows between module blocks. `OberonGraphHere`
+places the current module in a two-hop neighbourhood. Pages larger than
+`g:oberon_graph_max_blocks` first show level groups; entering a group shows
+its modules and links to modules on other pages.
 
 ## Module Discovery
 

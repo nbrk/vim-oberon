@@ -17,6 +17,145 @@ function! s:Check(condition, message) abort
   endif
 endfunction
 
+function! TestGraphLongEdges() abort
+  silent! only
+  enew!
+  for info in getbufinfo({'bufloaded': 1})
+    if info.bufnr != bufnr('%') && getbufvar(info.bufnr, '&filetype') ==# 'oberon'
+      execute 'silent! bwipeout! ' . info.bufnr
+    endif
+  endfor
+  let temp = tempname()
+  call mkdir(temp, 'p')
+  call writefile(['MODULE Main; IMPORT A, B, Shared; BEGIN END Main.'], temp . '/Main.obn')
+  call writefile(['MODULE A; IMPORT Shared; BEGIN END A.'], temp . '/A.obn')
+  call writefile(['MODULE B; IMPORT Shared; BEGIN END B.'], temp . '/B.obn')
+  call writefile(['MODULE Shared; BEGIN END Shared.'], temp . '/Shared.obn')
+
+  let previous = getcwd()
+  let previous_ascii = g:oberon_graph_ascii
+  try
+    execute 'cd ' . fnameescape(temp)
+    OberonGraph
+    let graphwin = filter(getwininfo(), 'getbufvar(v:val.bufnr, "oberon_graph", 0)')[0].winid
+    call win_gotoid(graphwin)
+    let main_page = s:GraphItem('v:val.kind ==# "page" && v:val.page =~# "^page:"')
+    call cursor(main_page.line, get(main_page, 'col', 1))
+    call oberon#graph#Activate()
+    let text = join(getline(1, '$'), "\n")
+    call s:Check(text =~# 'Main.*A' && text =~# '──>',
+          \ 'long edge test draws adjacent module arrow')
+    call s:Check(text =~# '│ B │' && text =~# '──>│ Shared │',
+          \ 'long edge test draws direct arrow from lower module')
+    call s:Check(text =~# '┌[^\n]*┐',
+          \ 'long edge test preserves module boxes')
+
+    let g:oberon_graph_ascii = 1
+    call oberon#graph#Refresh()
+    let ascii = join(getline(1, '$'), "\n")
+    call s:Check(ascii =~# '->' && ascii !~# '─\|│',
+          \ 'long edge test draws ascii arrows only')
+  finally
+    let g:oberon_graph_ascii = previous_ascii
+    execute 'cd ' . fnameescape(previous)
+  endtry
+endfunction
+
+function! s:OpenFirstGraphPage() abort
+  OberonGraph
+  let graphwin = filter(getwininfo(), 'getbufvar(v:val.bufnr, "oberon_graph", 0)')[0].winid
+  call win_gotoid(graphwin)
+  let page_item = s:GraphItem('v:val.kind ==# "page" && v:val.page =~# "^page:"')
+  call cursor(page_item.line, get(page_item, 'col', 1))
+  call oberon#graph#Activate()
+endfunction
+
+function! s:ResetGraphFixture() abort
+  silent! only
+  enew!
+  for info in getbufinfo({'bufloaded': 1})
+    if info.bufnr != bufnr('%') && getbufvar(info.bufnr, '&filetype') ==# 'oberon'
+      execute 'silent! bwipeout! ' . info.bufnr
+    endif
+  endfor
+endfunction
+
+function! TestGraphSharedTrunks() abort
+  call s:ResetGraphFixture()
+  let temp = tempname()
+  call mkdir(temp, 'p')
+  call writefile(['MODULE Main; IMPORT Alpha, Beta, Gamma, Shared; BEGIN END Main.'], temp . '/Main.obn')
+  call writefile(['MODULE Alpha; IMPORT Shared; BEGIN END Alpha.'], temp . '/Alpha.obn')
+  call writefile(['MODULE Beta; IMPORT Shared; BEGIN END Beta.'], temp . '/Beta.obn')
+  call writefile(['MODULE Gamma; IMPORT Shared; BEGIN END Gamma.'], temp . '/Gamma.obn')
+  call writefile(['MODULE Shared; BEGIN END Shared.'], temp . '/Shared.obn')
+
+  let previous = getcwd()
+  try
+    execute 'cd ' . fnameescape(temp)
+    call s:OpenFirstGraphPage()
+    let lines = getline(1, '$')
+    let main_line = filter(copy(lines), 'v:val =~# "│ Main │"')[0]
+    call s:Check(main_line =~# '│ Main │─┬',
+          \ 'shared trunk test starts one branch from module')
+    call s:Check(join(lines, "\n") !~# '│ *│ *│ *│ *│',
+          \ 'shared trunk test avoids per-edge tracks')
+    call s:Check(join(lines, "\n") =~# '──>│ Shared │',
+          \ 'shared trunk test reaches shared target')
+    call s:Check(join(lines, "\n") =~# '├─*──>│ Beta  │',
+          \ 'shared trunk test branches to middle target')
+
+    let order_a = join(lines, "\n")
+    call writefile(['MODULE Main; IMPORT Shared, Gamma, Beta, Alpha; BEGIN END Main.'], temp . '/Main.obn')
+    execute 'edit! ' . fnameescape(temp . '/Main.obn')
+    setfiletype oberon
+    OberonGraph
+    call win_gotoid(filter(getwininfo(), 'getbufvar(v:val.bufnr, "oberon_graph", 0)')[0].winid)
+    let page_item = s:GraphItem('v:val.kind ==# "page" && v:val.page =~# "^page:"')
+    call cursor(page_item.line, get(page_item, 'col', 1))
+    call oberon#graph#Activate()
+    call s:Equal(join(getline(1, '$'), "\n"), order_a,
+          \ 'shared trunk test ignores import order')
+  finally
+    execute 'cd ' . fnameescape(previous)
+  endtry
+endfunction
+
+function! TestGraphDirectVerticalEdges() abort
+  call s:ResetGraphFixture()
+  let temp = tempname()
+  call mkdir(temp, 'p')
+  call writefile(['MODULE A; IMPORT Target; BEGIN END A.'], temp . '/A.obn')
+  call writefile(['MODULE B; IMPORT Target; BEGIN END B.'], temp . '/B.obn')
+  call writefile(['MODULE Target; BEGIN END Target.'], temp . '/Target.obn')
+
+  let previous = getcwd()
+  let previous_ascii = g:oberon_graph_ascii
+  try
+    execute 'cd ' . fnameescape(temp)
+    call s:OpenFirstGraphPage()
+    let lines = getline(1, '$')
+    let text = join(lines, "\n")
+    call s:Check(text =~# '│ A │.*──>│ Target │',
+          \ 'direct vertical edge reaches upper target')
+    call s:Check(text =~# '│ B │─┘',
+          \ 'direct vertical edge starts from lower source')
+    call s:Check(lines[-1] =~# '└.*┘$' && lines[-1] !~# '│$',
+          \ 'direct vertical edge has no dangling tail')
+
+    let g:oberon_graph_ascii = 1
+    call oberon#graph#Refresh()
+    let ascii = join(getline(1, '$'), "\n")
+    call s:Check(ascii =~# '| B |-+',
+          \ 'direct vertical edge uses ascii connector')
+    call s:Check(ascii !~# '│',
+          \ 'direct vertical edge ascii mode has no unicode verticals')
+  finally
+    let g:oberon_graph_ascii = previous_ascii
+    execute 'cd ' . fnameescape(previous)
+  endtry
+endfunction
+
 function! s:Equal(actual, expected, message) abort
   call s:Check(a:actual ==# a:expected,
         \ a:message . ' (expected ' . string(a:expected) . ', got ' . string(a:actual) . ')')
@@ -294,7 +433,13 @@ function! TestGraph() abort
     call cursor(main_page.line, get(main_page, 'col', 1))
     call oberon#graph#Activate()
     call s:Check(index(getline(1, '$'), 'Oberon Graph: B +4') >= 0, 'graph page opens')
-    call s:Check(index(getline(1, '$'), 'Connections:') >= 0, 'graph page lists connections')
+    call s:Check(join(getline(1, '$'), "\n") =~# '──>' && join(getline(1, '$'), "\n") =~# 'Main.*A',
+          \ 'graph page draws module arrows')
+    call s:Check(join(getline(1, '$'), "\n") !~# 'Main ──> A',
+          \ 'graph page omits internal arrows from connections list')
+    call s:Check(index(getline(1, '$'), 'Connections:') >= 0 &&
+          \ index(getline(1, '$'), '  Main ──> <Missing>  [External]') >= 0,
+          \ 'graph page keeps cross-page connections')
     call s:Check(join(getline(1, '$'), "\n") =~# 'Cycle {CycleX, CycleY}',
           \ 'graph page collapses SCC')
 
@@ -310,7 +455,7 @@ function! TestGraph() abort
     call oberon#graph#Back()
     call win_gotoid(graphwin)
     call s:Check(get(b:, 'oberon_graph_page', '') ==# 'page:A' &&
-          \ index(getline(1, '$'), 'Connections:') >= 0, 'graph back returns to page')
+          \ join(getline(1, '$'), "\n") =~# '──>', 'graph back returns to page')
     call oberon#graph#Back()
     call win_gotoid(graphwin)
     call s:Check(index(getline(1, '$'), 'Pages:') >= 0, 'graph back returns to overview')
@@ -346,6 +491,8 @@ function! TestGraph() abort
     call oberon#graph#Refresh()
     call s:Check(join(getline(1, '$'), "\n") =~# 'Level 1 (2)',
           \ 'graph collapses oversized page by levels')
+    call s:Check(join(getline(1, '$'), "\n") =~# '──>',
+          \ 'collapsed graph page draws group arrows')
     let level_group = s:GraphItem('v:val.kind ==# "group" && v:val.label =~# "^Level 1"')
     call cursor(level_group.line, get(level_group, 'col', 1))
     call oberon#graph#Activate()
@@ -359,6 +506,9 @@ function! TestGraph() abort
     call oberon#graph#Refresh()
     call s:Check(index(getline(1, '$'), '┌') < 0, 'graph ascii mode avoids unicode borders')
     call s:Check(join(getline(1, '$'), "\n") =~# '+', 'graph ascii mode draws borders')
+    call s:Check(join(getline(1, '$'), "\n") =~# '->', 'graph ascii mode draws arrows')
+    call s:Check(join(getline(1, '$'), "\n") !~# '─\|│\|┌\|┐\|└\|┘',
+          \ 'graph ascii mode avoids unicode drawing characters')
     let g:oberon_graph_ascii = previous_ascii
     call oberon#graph#Refresh()
 
@@ -370,6 +520,8 @@ function! TestGraph() abort
           \ 'graph here shows depth title')
     call s:Check(join(getline(1, '$'), "\n") =~# '│ Main' && join(getline(1, '$'), "\n") =~# '│ Shared',
           \ 'graph here includes consumers and dependencies')
+    call s:Check(join(getline(1, '$'), "\n") =~# '──>',
+          \ 'graph here draws module arrows')
 
     let graphwin = filter(getwininfo(), 'getbufvar(v:val.bufnr, "oberon_graph", 0)')[0].winid
     call win_gotoid(graphwin)
@@ -480,6 +632,9 @@ call TestFiletypeDetection()
 call TestCompletion()
 call TestTree()
 call TestGraph()
+call TestGraphLongEdges()
+call TestGraphSharedTrunks()
+call TestGraphDirectVerticalEdges()
 call TestToggles()
 call TestCommentToggle()
 

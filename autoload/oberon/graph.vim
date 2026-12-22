@@ -505,6 +505,158 @@ function! s:BoxLines(label, column_width, chars) abort
   return [top, middle, bottom, '']
 endfunction
 
+function! s:NewDiagram(width, height) abort
+  let cells = []
+  let masks = []
+  for row_index in range(a:height)
+    call add(cells, repeat([' '], a:width))
+    call add(masks, repeat([0], a:width))
+  endfor
+  return {'cells': cells, 'masks': masks}
+endfunction
+
+function! s:PutText(cells, row, col, text) abort
+  let index = 0
+  for char in split(a:text, '\zs')
+    let x = a:col + index
+    if x >= 0 && x < len(a:cells[a:row])
+      let a:cells[a:row][x] = char
+    endif
+    let index += 1
+  endfor
+endfunction
+
+function! s:AddHorizontal(masks, y, x1, x2) abort
+  let left = min([a:x1, a:x2])
+  let right = max([a:x1, a:x2])
+  if left == right
+    return
+  endif
+  let a:masks[a:y][left] = or(a:masks[a:y][left], 8)
+  let x = left + 1
+  while x < right
+    let a:masks[a:y][x] = or(a:masks[a:y][x], 12)
+    let x += 1
+  endwhile
+  let a:masks[a:y][right] = or(a:masks[a:y][right], 4)
+endfunction
+
+function! s:AddVertical(masks, x, y1, y2) abort
+  let top = min([a:y1, a:y2])
+  let bottom = max([a:y1, a:y2])
+  if top == bottom
+    return
+  endif
+  let a:masks[top][a:x] = or(a:masks[top][a:x], 2)
+  let y = top + 1
+  while y < bottom
+    let a:masks[y][a:x] = or(a:masks[y][a:x], 3)
+    let y += 1
+  endwhile
+  let a:masks[bottom][a:x] = or(a:masks[bottom][a:x], 1)
+endfunction
+
+function! s:SetArrow(masks, y, x, direction) abort
+  let bits = {'right': 16, 'left': 32, 'up': 64, 'down': 128}
+  let a:masks[a:y][a:x] = or(a:masks[a:y][a:x], get(bits, a:direction, 0))
+endfunction
+
+function! s:MaskGlyph(mask, unicode) abort
+  if and(a:mask, 16)
+    return '>'
+  elseif and(a:mask, 32)
+    return '<'
+  elseif and(a:mask, 64)
+    return '^'
+  elseif and(a:mask, 128)
+    return 'v'
+  endif
+  let dirs = and(a:mask, 15)
+  if dirs == 0
+    return ' '
+  endif
+  if !a:unicode
+    if dirs == 1 || dirs == 2 || dirs == 3
+      return '|'
+    elseif dirs == 4 || dirs == 8 || dirs == 12
+      return '-'
+    endif
+    return '+'
+  endif
+  let glyphs = {
+        \ 1: '│', 2: '│', 3: '│',
+        \ 4: '─', 8: '─', 12: '─',
+        \ 9: '└', 5: '┘', 10: '┌', 6: '┐',
+        \ 11: '├', 7: '┤', 13: '┴', 14: '┬',
+        \ 15: '┼'}
+  return get(glyphs, string(dirs), ' ')
+endfunction
+
+function! s:ByteColumn(row, display_col) abort
+  if a:display_col <= 0
+    return 1
+  endif
+  return strlen(join(a:row[0 : a:display_col - 1], '')) + 1
+endfunction
+
+function! s:CompareRouteGroups(left, right) abort
+  if a:left.from.col != a:right.from.col
+    return a:left.from.col - a:right.from.col
+  endif
+  return a:left.from.row - a:right.from.row
+endfunction
+
+function! s:CompareRouteTargets(left, right) abort
+  if a:left.col != a:right.col
+    return a:left.col - a:right.col
+  endif
+  return a:left.row - a:right.row
+endfunction
+
+function! s:CompareGapBranches(left, right) abort
+  if a:left.sort_row != a:right.sort_row
+    return a:left.sort_row - a:right.sort_row
+  endif
+  if a:left.sort_col != a:right.sort_col
+    return a:left.sort_col - a:right.sort_col
+  endif
+  if a:left.kind ==# a:right.kind
+    return 0
+  endif
+  return a:left.kind <# a:right.kind ? -1 : 1
+endfunction
+
+function! s:TrunkConflicts(intervals, y, left, right) abort
+  for interval in get(a:intervals, a:y, [])
+    if !(a:right + 1 < interval.left || interval.right + 1 < a:left)
+      return 1
+    endif
+  endfor
+  return 0
+endfunction
+
+function! s:AddTrunkInterval(intervals, y, left, right) abort
+  if !has_key(a:intervals, a:y)
+    let a:intervals[a:y] = []
+  endif
+  call add(a:intervals[a:y], {'left': a:left, 'right': a:right})
+endfunction
+
+function! s:CanUseTrunkRow(intervals, y, left, right, blocks) abort
+  if s:TrunkConflicts(a:intervals, a:y, a:left, a:right)
+    return 0
+  endif
+  if a:y < 1
+    return 0
+  endif
+  for block in a:blocks
+    if a:y >= block.top && a:y <= block.bottom &&
+          \ a:left <= block.right && a:right >= block.left
+      return 0
+    endif
+  endfor
+  return 1
+endfunction
 
 function! s:MakeBlock(comp) abort
   return {
@@ -673,17 +825,13 @@ function! s:PageTitleForKey(model, page_key) abort
   return a:page_key
 endfunction
 
-function! s:AddConnectionLines(lines, items, blocks, model, chars) abort
-  let [internal, portals] = s:EdgesForBlocks(a:blocks, a:model)
-  if empty(internal) && empty(portals)
-    call s:AddLine(a:lines, a:items, '  (none)', {})
+function! s:AddPortalLines(lines, items, portals, model, chars) abort
+  if empty(a:portals)
     return
   endif
-  for edge in internal
-    call s:AddLine(a:lines, a:items,
-          \ '  ' . edge.from_label . a:chars.arrow . edge.to_label, {})
-  endfor
-  for edge in portals
+  call s:AddLine(a:lines, a:items, '', {})
+  call s:AddLine(a:lines, a:items, 'Connections:', {})
+  for edge in a:portals
     let page_title = s:PageTitleForKey(a:model, edge.target_page)
     call s:AddLine(a:lines, a:items,
           \ '  ' . edge.from_label . a:chars.arrow . edge.to_label . '  [' . page_title . ']',
@@ -766,6 +914,11 @@ function! s:RenderBlocks(title, blocks, model, mode) abort
   call s:AddLine(lines, items, 'Oberon Graph: ' . a:title, {})
   call s:AddLine(lines, items, 'Enter: open  Backspace: back', {})
   call s:AddLine(lines, items, '', {})
+  if empty(blocks)
+    call s:AddLine(lines, items, '  (none)', {})
+    call s:RenderBuffer(lines, items)
+    return
+  endif
 
   let columns = {}
   for block in blocks
@@ -777,10 +930,18 @@ function! s:RenderBlocks(title, blocks, model, mode) abort
 
   let levels = reverse(sort(map(keys(columns), 'str2nr(v:val)')))
   let ordered = []
+  let col_index = 0
   for level in levels
     let column_blocks = columns[level]
     call sort(column_blocks, function('s:CompareBlocksByLabel'))
+    let row_index = 0
+    for block in column_blocks
+      let block.col = col_index
+      let block.row = row_index
+      let row_index += 1
+    endfor
     call add(ordered, {'level': level, 'blocks': column_blocks})
+    let col_index += 1
   endfor
 
   let widths = []
@@ -795,13 +956,6 @@ function! s:RenderBlocks(title, blocks, model, mode) abort
     call add(widths, widest + 4)
   endfor
 
-  let header_cells = []
-  for column_index in range(len(ordered))
-    let level = ordered[column_index].level
-    call add(header_cells, s:PadRight('Level ' . level, widths[column_index]))
-  endfor
-  call s:AddLine(lines, items, join(header_cells, '  '), {})
-
   let max_rows = 0
   for column in ordered
     if len(column.blocks) > max_rows
@@ -809,53 +963,281 @@ function! s:RenderBlocks(title, blocks, model, mode) abort
     endif
   endfor
 
-  for row in range(max_rows)
-    let row_start = len(lines) + 1
-    let row_items = []
-    for line_offset in range(4)
-      let cells = []
-      let cell_cols = []
-      let byte_col = 1
-      for column_index in range(len(ordered))
-        let column = ordered[column_index]
-        let width = widths[column_index]
-        if row < len(column.blocks)
-          let block = column.blocks[row]
-          let box = s:BoxLines(block.label, width, chars)
-          let cell = box[line_offset]
-          if line_offset == 0
-            let block_item = {
-                  \ 'kind': block.kind, 'key': 'block:' . block.id,
-                  \ 'comp': block.id, 'label': block.label,
-                  \ 'col': byte_col,
-                  \ 'end_col': byte_col + strlen(cell) - 1}
-            if block.kind ==# 'module'
-              let block_item.module = block.label
-            endif
-            call add(row_items, block_item)
-          endif
-        else
-          let cell = ''
-        endif
-        let padded = s:PadRight(cell, width)
-        call add(cells, padded)
-        let byte_col += strlen(padded) + 2
-      endfor
-      let row_text = substitute(join(cells, '  '), ' \+$', '', '')
-      call add(lines, row_text)
+  let [internal, portals] = s:EdgesForBlocks(blocks, a:model)
+  let block_by_id = {}
+  for block in blocks
+    let block_by_id[block.id] = block
+  endfor
+
+  let gap_count = len(ordered) + 1
+  let lane_counts = {}
+  let direct = {}
+  for gap_index in range(gap_count)
+    let lane_counts[gap_index] = 0
+  endfor
+  let routes = []
+  let route_groups = {}
+  for edge in internal
+    let from = block_by_id[edge.from]
+    let to = block_by_id[edge.to]
+    let route = {'edge': edge, 'from': from, 'to': to, 'direct': 0}
+    if abs(to.col - from.col) == 1 && to.row == from.row
+      let route.direct = 1
+      let route.gap = min([from.col, to.col]) + 1
+      let direct[route.gap] = 1
+    else
+      let group_key = route.from.id
+      if !has_key(route_groups, group_key)
+        let route_groups[group_key] = {
+              \ 'from': from, 'targets': [],
+              \ 'target_map': {}, 'branches': []}
+      endif
+      let group = route_groups[group_key]
+      let target_key = to.col . "\t" . to.row
+      if !has_key(group.target_map, target_key)
+        let group.target_map[target_key] = to
+        call add(group.targets, to)
+      endif
+    endif
+    call add(routes, route)
+  endfor
+
+  let route_groups = values(route_groups)
+  call sort(route_groups, function('s:CompareRouteGroups'))
+  for group in route_groups
+    call sort(group.targets, function('s:CompareRouteTargets'))
+    let target_gaps = []
+    for target in group.targets
+      let target_gap = target.col
+      if s:ListIndex(target_gaps, target_gap) < 0
+        call add(target_gaps, target_gap)
+      endif
     endfor
-    for item in row_items
-      let item.line = row_start + 1
-      call add(items, item)
+    call sort(target_gaps, {a, b -> a - b})
+    let source_gap = group.from.col + 1
+    call add(group.branches, {
+          \ 'gap': source_gap, 'x': 0, 'kind': 'source',
+          \ 'sort_row': group.from.row, 'sort_col': group.from.col,
+          \ 'group': group})
+    for target_gap in target_gaps
+      if target_gap != source_gap
+        call add(group.branches, {
+              \ 'gap': target_gap, 'x': 0, 'kind': 'target',
+              \ 'sort_row': 0, 'sort_col': target_gap,
+              \ 'group': group})
+      endif
+    endfor
+    call sort(group.branches, function('s:CompareGapBranches'))
+    for branch in group.branches
+      let lane_counts[branch.gap] += 1
     endfor
   endfor
-  while !empty(lines) && lines[-1] ==# ''
+
+  let gap_branches = {}
+  for gap_index in range(gap_count)
+    let gap_branches[gap_index] = []
+  endfor
+  for group in route_groups
+    for branch in group.branches
+      call add(gap_branches[branch.gap], branch)
+    endfor
+  endfor
+  for gap_index in range(gap_count)
+    call sort(gap_branches[gap_index], function('s:CompareGapBranches'))
+  endfor
+
+  let gap_widths = []
+  let gap_lane_start = []
+  for gap_index in range(gap_count)
+    let width = lane_counts[gap_index] + 2
+    if has_key(direct, gap_index)
+      let width += 3
+    endif
+    if width < 2
+      let width = 2
+    endif
+    call add(gap_widths, width)
+    call add(gap_lane_start, 1)
+  endfor
+
+  let gap_x = []
+  let col_x = []
+  let cursor = 0
+  for gap_index in range(gap_count)
+    call add(gap_x, cursor)
+    let cursor += gap_widths[gap_index]
+    if gap_index < len(ordered)
+      call add(col_x, cursor)
+      let cursor += widths[gap_index]
+    endif
+  endfor
+  let total_width = cursor
+
+  for gap_index in range(gap_count)
+    let lane_index = 0
+    for branch in gap_branches[gap_index]
+      let branch.x = gap_x[gap_index] + gap_lane_start[gap_index] + lane_index
+      let lane_index += 1
+    endfor
+  endfor
+
+  for col_index in range(len(ordered))
+    for row_index in range(len(ordered[col_index].blocks))
+      let block = ordered[col_index].blocks[row_index]
+      let block.x = col_x[col_index]
+      let block.width = widths[col_index]
+      let block.top_y = 1 + row_index * 4
+      let block.middle_y = block.top_y + 1
+      let block.bottom_y = block.top_y + 2
+    endfor
+  endfor
+
+  let box_bounds = []
+  for block in blocks
+    call add(box_bounds, {
+          \ 'top': block.top_y, 'bottom': block.bottom_y,
+          \ 'left': block.x, 'right': block.x + block.width - 1})
+  endfor
+
+  let trunk_intervals = {}
+  let trunk_bottom = max_rows * 4 - 2
+  for group in route_groups
+    if len(group.branches) < 2
+      continue
+    endif
+    let left = 0
+    let right = 0
+    for branch in group.branches
+      if left == 0 || branch.x < left
+        let left = branch.x
+      endif
+      if branch.x > right
+        let right = branch.x
+      endif
+    endfor
+    let y = group.from.middle_y + 3
+    while !s:CanUseTrunkRow(trunk_intervals, y, left, right, box_bounds)
+      let y += 1
+    endwhile
+    let group.trunk_y = y
+    let group.trunk_left = left
+    let group.trunk_right = right
+    call s:AddTrunkInterval(trunk_intervals, y, left, right)
+    if y > trunk_bottom
+      let trunk_bottom = y
+    endif
+  endfor
+
+  let canvas_height = trunk_bottom + 2
+  let diagram = s:NewDiagram(total_width, canvas_height)
+  let cells = diagram.cells
+  let masks = diagram.masks
+
+  for col_index in range(len(ordered))
+    let header = s:PadRight('Level ' . ordered[col_index].level, widths[col_index])
+    call s:PutText(cells, 0, col_x[col_index], header)
+  endfor
+
+  for col_index in range(len(ordered))
+    for row_index in range(len(ordered[col_index].blocks))
+      let block = ordered[col_index].blocks[row_index]
+      let box = s:BoxLines(block.label, block.width, chars)
+      call s:PutText(cells, block.top_y, block.x, box[0])
+      call s:PutText(cells, block.middle_y, block.x, box[1])
+      call s:PutText(cells, block.bottom_y, block.x, box[2])
+    endfor
+  endfor
+
+  for route in routes
+    if route.direct
+      let gap = route.gap
+      let y = route.from.middle_y
+      let start_x = gap_x[gap]
+      let end_x = gap_x[gap] + gap_widths[gap] - 1
+      call s:AddHorizontal(masks, y, start_x, end_x)
+      call s:SetArrow(masks, y, end_x, 'right')
+    endif
+  endfor
+
+  for group in route_groups
+    let source_y = group.from.middle_y
+    let source_branch = {}
+    for branch in group.branches
+      if branch.kind ==# 'source'
+        let source_branch = branch
+        break
+      endif
+    endfor
+    if empty(source_branch)
+      continue
+    endif
+    let source_x = gap_x[group.from.col + 1]
+    call s:AddHorizontal(masks, source_y, source_x, source_branch.x)
+    if len(group.branches) < 2
+      for target in group.targets
+        let target_gap = target.col
+        call s:AddVertical(masks, source_branch.x, source_y, target.middle_y)
+        let target_x = gap_x[target_gap] + gap_widths[target_gap] - 1
+        call s:AddHorizontal(masks, target.middle_y, source_branch.x, target_x)
+        call s:SetArrow(masks, target.middle_y, target_x, 'right')
+      endfor
+      continue
+    endif
+    call s:AddVertical(masks, source_branch.x, source_y, group.trunk_y)
+    call s:AddHorizontal(masks, group.trunk_y, group.trunk_left, group.trunk_right)
+    for target in group.targets
+      let target_gap = target.col
+      let target_branch = {}
+      for branch in group.branches
+        if branch.gap == target_gap
+          let target_branch = branch
+          break
+        endif
+      endfor
+      if empty(target_branch)
+        let target_branch = source_branch
+      endif
+      call s:AddVertical(masks, target_branch.x, group.trunk_y, target.middle_y)
+      let target_x = gap_x[target_gap] + gap_widths[target_gap] - 1
+      call s:AddHorizontal(masks, target.middle_y, target_branch.x, target_x)
+      call s:SetArrow(masks, target.middle_y, target_x, 'right')
+    endfor
+  endfor
+
+  let unicode = s:UseUnicode()
+  for y in range(canvas_height)
+    for x in range(total_width)
+      if masks[y][x] != 0 && cells[y][x] ==# ' '
+        let cells[y][x] = s:MaskGlyph(masks[y][x], unicode)
+      endif
+    endfor
+  endfor
+
+  let base_line = len(lines)
+  for y in range(canvas_height)
+    let text = substitute(join(cells[y], ''), ' \+$', '', '')
+    call add(lines, text)
+  endfor
+  while !empty(lines) && lines[-1] =~# '^\s*$'
     call remove(lines, -1)
   endwhile
 
-  call s:AddLine(lines, items, '', {})
-  call s:AddLine(lines, items, 'Connections:', {})
-  call s:AddConnectionLines(lines, items, blocks, a:model, chars)
+  for block in blocks
+    let start_byte = s:ByteColumn(cells[block.top_y], block.x)
+    let box_text = join(cells[block.top_y][block.x : block.x + block.width - 1], '')
+    let item = {
+          \ 'kind': block.kind, 'key': 'block:' . block.id,
+          \ 'comp': block.id, 'label': block.label,
+          \ 'line': base_line + block.top_y + 1,
+          \ 'col': start_byte,
+          \ 'end_col': start_byte + strlen(box_text) - 1}
+    if block.kind ==# 'module'
+      let item.module = block.label
+    endif
+    call add(items, item)
+  endfor
+
+  call s:AddPortalLines(lines, items, portals, a:model, chars)
 
   call s:RenderBuffer(lines, items)
 endfunction
