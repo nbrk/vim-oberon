@@ -10,6 +10,10 @@ and does not require external plugins.
   declarations. Exported declarations are shown immediately; private
   declarations are placed in a collapsible group. Procedure parameters are
   listed on separate indented lines.
+- A navigable module dependency diagram. Modules are grouped into pages by
+  connected components and dependency levels, cycles are collapsed into
+  strongly connected components, and unresolved imports are collected on an
+  External page.
 - Completion of exported identifiers after `module.`. By default, the menu
   opens automatically after a dot; invoke it manually with `CTRL-X CTRL-O`.
 - Toggling Oberon block comments for the current line or a selected range.
@@ -33,9 +37,14 @@ let g:oberon_highlight_keywords = 1
 let g:oberon_completion = 1
 let g:oberon_tree_autoopen = 0
 let g:oberon_tree_width = 32
+let g:oberon_graph_max_blocks = 20
+let g:oberon_graph_ascii = 0
 ```
 
 `g:oberon_tree_autoopen = 1` opens the tree when entering an Oberon buffer.
+`g:oberon_graph_max_blocks` controls how many blocks a diagram page shows
+before collapsing levels into groups. `g:oberon_graph_ascii = 1` forces ASCII
+borders and arrows.
 
 ## Commands
 
@@ -43,13 +52,22 @@ let g:oberon_tree_width = 32
 - `:OberonCompletionToggle` — enable or disable completion.
 - `:OberonTree` — open the sidebar tree.
 - `:OberonTreeToggle` — open or close the sidebar tree.
+- `:OberonGraph` — open the dependency diagram overview.
+- `:OberonGraphHere` — show the current module and its direct dependencies
+  and importers up to two hops away.
 - `:OberonCommentToggle` — comment or uncomment the current line or range.
-- `:OberonRefresh` — rebuild the index and tree.
+- `:OberonRefresh` — rebuild the index, tree, and open diagram.
 
 In the tree, `Enter` or double-click jumps to a declaration, and `za` folds or
 unfolds groups. Procedure parameters are shown one per line below the
 procedure. Assign `:OberonCommentToggle` to a mapping or use it from visual
 mode with `:'<,'>OberonCommentToggle`; no key is bound by default.
+
+In the diagram, `Enter` or double-click follows the selected page, level group,
+cycle, portal, or module. `Backspace` returns to the previous diagram page.
+`OberonGraphHere` places the current module in a two-hop neighbourhood. Pages
+larger than `g:oberon_graph_max_blocks` first show level groups; entering a
+group shows its modules and links to modules on other pages.
 
 ## Module Discovery
 

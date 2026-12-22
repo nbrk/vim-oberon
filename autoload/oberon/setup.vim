@@ -78,9 +78,11 @@ function! oberon#setup#BufferWritten(bufnr) abort
   endif
   call oberon#index#Clear()
   call oberon#tree#Refresh()
+  call oberon#graph#Refresh()
 endfunction
 
 function! oberon#setup#Refresh() abort
   call oberon#index#Clear()
   call oberon#tree#Refresh()
+  call oberon#graph#Refresh()
 endfunction

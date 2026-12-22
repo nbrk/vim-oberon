@@ -240,6 +240,148 @@ function! TestTree() abort
   call s:Check(!oberon#tree#IsOpen(), 'tree toggle closes')
 endfunction
 
+function! s:MatchesItem(item, predicate) abort
+  let candidate = a:item
+  return eval(substitute(a:predicate, 'v:val', 'candidate', 'g'))
+endfunction
+
+function! s:GraphItem(predicate) abort
+  for item in get(b:, 'oberon_graph_items', [])
+    if s:MatchesItem(item, a:predicate)
+      return item
+    endif
+  endfor
+  return {}
+endfunction
+
+function! TestGraph() abort
+  silent! only
+  enew!
+  for info in getbufinfo({'buflisted': 1})
+    if info.bufnr != bufnr('%')
+      execute 'silent! bwipeout! ' . info.bufnr
+    endif
+  endfor
+  let temp = tempname()
+  call mkdir(temp, 'p')
+  call writefile(['MODULE Main; IMPORT A, Shared, Missing; BEGIN END Main.'], temp . '/Main.obn')
+  call writefile(['MODULE A; IMPORT Shared, CycleX; BEGIN END A.'], temp . '/A.obn')
+  call writefile(['MODULE B; IMPORT Shared; BEGIN END B.'], temp . '/B.obn')
+  call writefile(['MODULE Shared; BEGIN END Shared.'], temp . '/Shared.obn')
+  call writefile(['MODULE CycleX; IMPORT CycleY; BEGIN END CycleX.'], temp . '/CycleX.obn')
+  call writefile(['MODULE CycleY; IMPORT CycleX; BEGIN END CycleY.'], temp . '/CycleY.obn')
+  call writefile(['MODULE Island; BEGIN END Island.'], temp . '/Island.obn')
+
+  let s:graph_win = 0
+  let previous = getcwd()
+  let previous_blocks = g:oberon_graph_max_blocks
+  let previous_ascii = g:oberon_graph_ascii
+  try
+    execute 'cd ' . fnameescape(temp)
+    OberonGraph
+    call s:Check(oberon#graph#IsOpen(), 'graph opens in a window')
+    let graphwin = filter(getwininfo(), 'getbufvar(v:val.bufnr, "oberon_graph", 0)')[0].winid
+    call win_gotoid(graphwin)
+    let lines = getline(1, '$')
+    call s:Check(index(lines, '  [Island] (1 modules)') >= 0, 'graph overview has isolated page')
+    call s:Check(index(lines, '  [B +4] (5 modules)') >= 0, 'graph overview groups weak component')
+    call s:Check(index(lines, '  [External] (1 external)') >= 0, 'graph overview has external page')
+    call s:Check(index(lines, '  B +4 ──> External  [External]') >= 0,
+          \ 'graph overview has page portal')
+
+    let main_page = s:GraphItem('v:val.kind ==# "page" && v:val.page =~# "^page:" && v:val.page !=# "page:Island"')
+    call s:Check(!empty(main_page), 'graph overview exposes main page')
+    call cursor(main_page.line, get(main_page, 'col', 1))
+    call oberon#graph#Activate()
+    call s:Check(index(getline(1, '$'), 'Oberon Graph: B +4') >= 0, 'graph page opens')
+    call s:Check(index(getline(1, '$'), 'Connections:') >= 0, 'graph page lists connections')
+    call s:Check(join(getline(1, '$'), "\n") =~# 'Cycle {CycleX, CycleY}',
+          \ 'graph page collapses SCC')
+
+    let cycle_block = s:GraphItem('v:val.kind ==# "cycle"')
+    call s:Check(!empty(cycle_block), 'graph page shows SCC block')
+    call win_gotoid(graphwin)
+    call cursor(cycle_block.line, get(cycle_block, 'col', 1))
+    call oberon#graph#Activate()
+    call s:Check(index(getline(1, '$'), 'Oberon Graph: Cycle {CycleX, CycleY}') >= 0,
+          \ 'graph cycle page opens')
+    call s:Check(index(getline(1, '$'), '  CycleX ──> CycleY') >= 0,
+          \ 'graph cycle page lists internal edge')
+    call oberon#graph#Back()
+    call win_gotoid(graphwin)
+    call s:Check(get(b:, 'oberon_graph_page', '') ==# 'page:A' &&
+          \ index(getline(1, '$'), 'Connections:') >= 0, 'graph back returns to page')
+    call oberon#graph#Back()
+    call win_gotoid(graphwin)
+    call s:Check(index(getline(1, '$'), 'Pages:') >= 0, 'graph back returns to overview')
+
+    let external_page = s:GraphItem('v:val.kind ==# "page" && v:val.page ==# "external"')
+    call s:Check(!empty(external_page), 'graph overview exposes external page')
+    call cursor(external_page.line, get(external_page, 'col', 1))
+    call oberon#graph#Activate()
+    call s:Check(index(getline(1, '$'), '  <Missing>') >= 0, 'external page lists unresolved module')
+    let external_portal = s:GraphItem('v:val.kind ==# "portal"')
+    call cursor(external_portal.line, get(external_portal, 'col', 1))
+    call oberon#graph#Activate()
+    call s:Check(get(b:, 'oberon_graph_page', '') !=# 'external', 'external portal follows importer')
+
+    call oberon#graph#Open()
+    call win_gotoid(graphwin)
+    let main_page = s:GraphItem('v:val.kind ==# "page" && v:val.page =~# "^page:" && v:val.page !=# "page:Island"')
+    call cursor(main_page.line, get(main_page, 'col', 1))
+    call oberon#graph#Activate()
+    let main_block = s:GraphItem('v:val.kind ==# "module" && v:val.module ==# "Main"')
+    call s:Check(!empty(main_block), 'graph page has module block')
+    call cursor(main_block.line, get(main_block, 'col', 1))
+    call oberon#graph#Activate()
+    call s:Equal(fnamemodify(bufname('%'), ':t'), 'Main.obn', 'graph jump opens module')
+    call s:Check(oberon#graph#IsOpen(), 'graph stays open after module jump')
+
+    let g:oberon_graph_max_blocks = 2
+    call oberon#graph#Open()
+    call win_gotoid(graphwin)
+    let main_page = s:GraphItem('v:val.kind ==# "page" && v:val.page =~# "^page:" && v:val.page !=# "page:Island"')
+    call cursor(main_page.line, get(main_page, 'col', 1))
+    call oberon#graph#Activate()
+    call oberon#graph#Refresh()
+    call s:Check(join(getline(1, '$'), "\n") =~# 'Level 1 (2)',
+          \ 'graph collapses oversized page by levels')
+    let level_group = s:GraphItem('v:val.kind ==# "group" && v:val.label =~# "^Level 1"')
+    call cursor(level_group.line, get(level_group, 'col', 1))
+    call oberon#graph#Activate()
+    call s:Check(join(getline(1, '$'), "\n") =~# '│ A' && join(getline(1, '$'), "\n") =~# '│ B',
+          \ 'graph opens oversized level group')
+    call oberon#graph#Back()
+    call win_gotoid(graphwin)
+
+    let g:oberon_graph_max_blocks = previous_blocks
+    let g:oberon_graph_ascii = 1
+    call oberon#graph#Refresh()
+    call s:Check(index(getline(1, '$'), '┌') < 0, 'graph ascii mode avoids unicode borders')
+    call s:Check(join(getline(1, '$'), "\n") =~# '+', 'graph ascii mode draws borders')
+    let g:oberon_graph_ascii = previous_ascii
+    call oberon#graph#Refresh()
+
+    execute 'edit ' . fnameescape(temp . '/A.obn')
+    setfiletype oberon
+    OberonGraphHere
+    call s:Equal(get(b:, 'oberon_graph_page', ''), 'here:A', 'graph here targets current module')
+    call s:Check(index(getline(1, '$'), 'Oberon Graph: Here: A (2 hops)') >= 0,
+          \ 'graph here shows depth title')
+    call s:Check(join(getline(1, '$'), "\n") =~# '│ Main' && join(getline(1, '$'), "\n") =~# '│ Shared',
+          \ 'graph here includes consumers and dependencies')
+
+    let graphwin = filter(getwininfo(), 'getbufvar(v:val.bufnr, "oberon_graph", 0)')[0].winid
+    call win_gotoid(graphwin)
+    close
+    call s:Check(!oberon#graph#IsOpen(), 'graph closes with its window')
+  finally
+    let g:oberon_graph_max_blocks = previous_blocks
+    let g:oberon_graph_ascii = previous_ascii
+    execute 'cd ' . fnameescape(previous)
+  endtry
+endfunction
+
 function! TestCommentToggle() abort
   enew
   setfiletype oberon
@@ -337,6 +479,7 @@ call TestHighlight()
 call TestFiletypeDetection()
 call TestCompletion()
 call TestTree()
+call TestGraph()
 call TestToggles()
 call TestCommentToggle()
 

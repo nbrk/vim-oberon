@@ -9,6 +9,8 @@ let g:oberon_highlight_keywords = get(g:, 'oberon_highlight_keywords', 1)
 let g:oberon_completion = get(g:, 'oberon_completion', 1)
 let g:oberon_tree_autoopen = get(g:, 'oberon_tree_autoopen', 0)
 let g:oberon_tree_width = get(g:, 'oberon_tree_width', 32)
+let g:oberon_graph_max_blocks = get(g:, 'oberon_graph_max_blocks', 20)
+let g:oberon_graph_ascii = get(g:, 'oberon_graph_ascii', 0)
 
 augroup oberon
   autocmd!
@@ -23,5 +25,7 @@ command! OberonHighlightToggle call oberon#setup#ToggleHighlight()
 command! OberonCompletionToggle call oberon#setup#ToggleCompletion()
 command! OberonTree call oberon#tree#Open()
 command! OberonTreeToggle call oberon#tree#Toggle()
+command! OberonGraph call oberon#graph#Open()
+command! OberonGraphHere call oberon#graph#OpenHere()
 command! OberonRefresh call oberon#setup#Refresh()
 command! -range OberonCommentToggle call oberon#comment#Toggle(<line1>, <line2>)
