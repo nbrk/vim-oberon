@@ -20,6 +20,11 @@ function! s:DeclarationLabel(declaration, indent) abort
   return a:indent . a:declaration.kind . ' ' . a:declaration.name
 endfunction
 
+function! s:ParameterLabel(parameter, indent) abort
+  let mode = a:parameter.mode ? 'VAR ' : ''
+  return a:indent . mode . a:parameter.name . ' : ' . a:parameter.type
+endfunction
+
 function! s:CaptureState() abort
   let state = {}
   for item in get(b:, 'oberon_tree_items', [])
@@ -43,6 +48,23 @@ function! s:AddLine(lines, items, ranges, text, item) abort
   let line = len(a:lines)
   let a:item.line = line
   call add(a:items, a:item)
+endfunction
+
+function! s:AddDeclaration(lines, items, module, file, declaration, indent) abort
+  let item = {
+        \ 'key': 'decl:' . a:module . ':' . a:declaration.line . ':' . a:declaration.name,
+        \ 'kind': 'declaration', 'module': a:module, 'file': a:file,
+        \ 'lnum': a:declaration.line, 'col': a:declaration.col}
+  call s:AddLine(a:lines, a:items, [], s:DeclarationLabel(a:declaration, a:indent), item)
+
+  for parameter in get(a:declaration, 'params', [])
+    let parameter_item = {
+          \ 'key': 'param:' . a:module . ':' . parameter.line . ':' . parameter.name,
+          \ 'kind': 'parameter', 'module': a:module, 'file': a:file,
+          \ 'lnum': parameter.line, 'col': parameter.col}
+    call s:AddLine(a:lines, a:items, [],
+          \ s:ParameterLabel(parameter, a:indent . '  '), parameter_item)
+  endfor
 endfunction
 
 function! s:Build() abort
@@ -69,11 +91,8 @@ function! s:Build() abort
 
     let exported = filter(copy(declarations), 'v:val.exported')
     for declaration in exported
-      let item = {
-            \ 'key': 'decl:' . module . ':' . declaration.line . ':' . declaration.name,
-            \ 'kind': 'declaration', 'module': module, 'file': get(data, 'file', ''),
-            \ 'lnum': declaration.line, 'col': declaration.col}
-      call s:AddLine(lines, items, [], s:DeclarationLabel(declaration, '  '), item)
+      call s:AddDeclaration(lines, items, module, get(data, 'file', ''),
+            \ declaration, '  ')
     endfor
 
     let private = filter(copy(declarations), '!v:val.exported')
@@ -84,11 +103,8 @@ function! s:Build() abort
             \ 'file': get(data, 'file', ''), 'lnum': 1, 'col': 1}
       call s:AddLine(lines, items, [], '  Private (' . len(private) . ')', private_item)
       for declaration in private
-        let item = {
-              \ 'key': 'decl:' . module . ':' . declaration.line . ':' . declaration.name,
-              \ 'kind': 'declaration', 'module': module, 'file': get(data, 'file', ''),
-              \ 'lnum': declaration.line, 'col': declaration.col}
-        call s:AddLine(lines, items, [], s:DeclarationLabel(declaration, '      '), item)
+        call s:AddDeclaration(lines, items, module, get(data, 'file', ''),
+              \ declaration, '      ')
       endfor
       call add(private_ranges, {'start': private_start, 'end': len(lines), 'key': private_item.key})
     endif

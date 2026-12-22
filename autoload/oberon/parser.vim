@@ -64,49 +64,141 @@ function! oberon#parser#Tokenize(lines) abort
   return tokens
 endfunction
 
+function! s:IsProcedureType(tokens, index) abort
+  if a:index == 0
+    return 0
+  endif
+  return index(['=', ':', ',', 'OF', 'TO', '[', '('], a:tokens[a:index - 1].text) >= 0
+endfunction
+
 function! s:IsIdent(token) abort
   return a:token.text =~# '\m^[A-Za-z][A-Za-z0-9_]*$' && !has_key(s:keywords, a:token.text)
 endfunction
 
 function! s:IsBlockOpener(text) abort
-  return index(['IF', 'CASE', 'WHILE', 'FOR', 'RECORD', 'PROCEDURE'], a:text) >= 0
+  return index(['IF', 'CASE', 'WHILE', 'FOR', 'LOOP', 'WITH', 'RECORD'], a:text) >= 0
 endfunction
 
-function! s:SkipProcedure(tokens, index) abort
+function! s:SkipParenGroup(tokens, index) abort
   let index = a:index
   let size = len(a:tokens)
-  if index < size && s:IsIdent(a:tokens[index])
-    let index += 1
-  endif
-  if index < size && a:tokens[index].text ==# '*'
-    let index += 1
-  endif
-
-  let parens = 0
-  let brackets = 0
-  while index < size
-    let text = a:tokens[index].text
-    if text ==# '('
-      let parens += 1
-    elseif text ==# ')' && parens > 0
-      let parens -= 1
-    elseif text ==# '['
-      let brackets += 1
-    elseif text ==# ']' && brackets > 0
-      let brackets -= 1
-    elseif text ==# ';' && parens == 0 && brackets == 0
-      let index += 1
-      break
-    elseif parens == 0 && brackets == 0 && index(['CONST', 'TYPE', 'VAR', 'BEGIN', 'END'], text) >= 0
-      break
-    endif
-    let index += 1
-  endwhile
-
   let depth = 0
   while index < size
     let text = a:tokens[index].text
-    if s:IsBlockOpener(text)
+    if text ==# '('
+      let depth += 1
+    elseif text ==# ')'
+      let depth -= 1
+      if depth == 0
+        return index + 1
+      endif
+    endif
+    let index += 1
+  endwhile
+  return index
+endfunction
+
+function! s:FormatType(tokens) abort
+  let text = ''
+  for token in a:tokens
+    if empty(text)
+      let text = token.text
+    elseif token.text =~# '\m^[.,\])]$' || text =~# '\m[.(\[]$'
+      let text .= token.text
+    else
+      let text .= ' ' . token.text
+    endif
+  endfor
+  return text
+endfunction
+
+function! s:ParseFormalParameters(tokens, index) abort
+  let params = []
+  let index = a:index + 1
+  let size = len(a:tokens)
+  while index < size
+    if a:tokens[index].text ==# ')'
+      return [params, index + 1]
+    endif
+
+    let mode = 0
+    if a:tokens[index].text ==# 'VAR'
+      let mode = 1
+      let index += 1
+    endif
+
+    let names = []
+    while index < size && s:IsIdent(a:tokens[index])
+      call add(names, a:tokens[index])
+      let index += 1
+      if index < size && a:tokens[index].text ==# ','
+        let index += 1
+        continue
+      endif
+      break
+    endwhile
+
+    if empty(names)
+      let index += 1
+      continue
+    endif
+
+    if index < size && a:tokens[index].text ==# ':'
+      let index += 1
+    else
+      continue
+    endif
+
+    let type_start = index
+    let parens = 0
+    let brackets = 0
+    let blocks = 0
+    while index < size
+      let text = a:tokens[index].text
+      if text ==# '('
+        let parens += 1
+      elseif text ==# ')' && parens > 0
+        let parens -= 1
+      elseif text ==# '['
+        let brackets += 1
+      elseif text ==# ']' && brackets > 0
+        let brackets -= 1
+      elseif text ==# 'RECORD' || text ==# 'CASE'
+        let blocks += 1
+      elseif text ==# 'END' && blocks > 0
+        let blocks -= 1
+      elseif parens == 0 && brackets == 0 && blocks == 0 &&
+            \ (text ==# ';' || text ==# ')')
+        break
+      endif
+      let index += 1
+    endwhile
+
+    let type = s:FormatType(a:tokens[type_start : index - 1])
+    for name in names
+      call add(params, {
+            \ 'name': name.text, 'mode': mode, 'type': type,
+            \ 'line': name.line, 'col': name.col})
+    endfor
+
+    if index < size && a:tokens[index].text ==# ';'
+      let index += 1
+    elseif index < size && a:tokens[index].text ==# ')'
+      return [params, index + 1]
+    endif
+  endwhile
+  return [params, index]
+endfunction
+
+function! s:SkipProcedureBody(tokens, index) abort
+  let index = a:index
+  let size = len(a:tokens)
+  let depth = 0
+  while index < size
+    let text = a:tokens[index].text
+    if text ==# 'PROCEDURE' && !s:IsProcedureType(a:tokens, index)
+      let depth += 1
+    elseif s:IsBlockOpener(text)
       let depth += 1
     elseif text ==# 'END'
       if depth == 0
@@ -126,26 +218,68 @@ function! s:SkipProcedure(tokens, index) abort
   return index
 endfunction
 
-function! s:ReadNameList(tokens, index) abort
-  let names = []
-  let index = a:index
+function! s:ParseProcedure(tokens, index) abort
   let size = len(a:tokens)
-  while index < size && s:IsIdent(a:tokens[index])
-    let exported = 0
-    let name = a:tokens[index]
+  let index = a:index + 1
+
+  if index < size && a:tokens[index].text ==# '('
+    let index = s:SkipParenGroup(a:tokens, index)
+  endif
+  if !(index < size && s:IsIdent(a:tokens[index]))
+    return [{}, index]
+  endif
+
+  let name = a:tokens[index]
+  let index += 1
+  let exported = 0
+  if index < size && a:tokens[index].text ==# '*'
+    let exported = 1
     let index += 1
-    if index < size && a:tokens[index].text ==# '*'
-      let exported = 1
+  endif
+
+  let params = []
+  if index < size && a:tokens[index].text ==# '('
+    let [params, index] = s:ParseFormalParameters(a:tokens, index)
+  endif
+
+  if index < size && a:tokens[index].text ==# ':'
+    let index += 1
+    let parens = 0
+    let brackets = 0
+    let blocks = 0
+    while index < size
+      let text = a:tokens[index].text
+      if text ==# '('
+        let parens += 1
+      elseif text ==# ')' && parens > 0
+        let parens -= 1
+      elseif text ==# '['
+        let brackets += 1
+      elseif text ==# ']' && brackets > 0
+        let brackets -= 1
+      elseif (text ==# 'RECORD' || text ==# 'CASE') && parens == 0 && brackets == 0
+        let blocks += 1
+      elseif text ==# 'END' && blocks > 0 && parens == 0 && brackets == 0
+        let blocks -= 1
+      elseif parens == 0 && brackets == 0 && text ==# ';'
+        if blocks > 0
+          let index += 1
+          continue
+        endif
+        break
+      endif
       let index += 1
-    endif
-    call add(names, {'name': name.text, 'line': name.line, 'col': name.col, 'exported': exported})
-    if index < size && a:tokens[index].text ==# ','
-      let index += 1
-      continue
-    endif
-    break
-  endwhile
-  return [names, index]
+    endwhile
+  endif
+
+  if index < size && a:tokens[index].text ==# ';'
+    let index += 1
+  endif
+
+  let declaration = {
+        \ 'name': name.text, 'kind': 'PROCEDURE', 'line': name.line,
+        \ 'col': name.col, 'exported': exported, 'params': params}
+  return [declaration, s:SkipProcedureBody(a:tokens, index)]
 endfunction
 
 function! s:SkipDeclaration(tokens, index) abort
@@ -172,7 +306,8 @@ function! s:SkipDeclaration(tokens, index) abort
     elseif text ==# ']' && brackets > 0
       let brackets -= 1
     elseif text ==# ';' && depth == 0 && parens == 0 && brackets == 0
-      return index + 1
+      let index += 1
+      return index
     elseif depth == 0 && parens == 0 && brackets == 0 &&
           \ index(['CONST', 'TYPE', 'VAR', 'BEGIN', 'END'], text) >= 0
       return index
@@ -180,6 +315,28 @@ function! s:SkipDeclaration(tokens, index) abort
     let index += 1
   endwhile
   return index
+endfunction
+
+function! s:ReadNameList(tokens, index) abort
+  let names = []
+  let index = a:index
+  let size = len(a:tokens)
+  while index < size && s:IsIdent(a:tokens[index])
+    let exported = 0
+    let name = a:tokens[index]
+    let index += 1
+    if index < size && a:tokens[index].text ==# '*'
+      let exported = 1
+      let index += 1
+    endif
+    call add(names, {'name': name.text, 'line': name.line, 'col': name.col, 'exported': exported})
+    if index < size && a:tokens[index].text ==# ','
+      let index += 1
+      continue
+    endif
+    break
+  endwhile
+  return [names, index]
 endfunction
 
 function! s:ParseImports(tokens, index) abort
@@ -241,20 +398,10 @@ function! oberon#parser#Parse(lines) abort
       let index += 1
       continue
     elseif text ==# 'PROCEDURE'
-      let index += 1
-      if index < size && s:IsIdent(tokens[index])
-        let name = tokens[index]
-        let index += 1
-        let exported = 0
-        if index < size && tokens[index].text ==# '*'
-          let exported = 1
-          let index += 1
-        endif
-        call add(result.declarations, {
-              \ 'name': name.text, 'kind': 'PROCEDURE', 'line': name.line,
-              \ 'col': name.col, 'exported': exported})
+      let [declaration, index] = s:ParseProcedure(tokens, index)
+      if !empty(declaration)
+        call add(result.declarations, declaration)
       endif
-      let index = s:SkipProcedure(tokens, index)
       let section = ''
       continue
     elseif text ==# 'BEGIN' || text ==# 'END'

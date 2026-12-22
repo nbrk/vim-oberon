@@ -36,6 +36,13 @@ function! TestParser() abort
   call s:Equal(map(copy(data.declarations), 'v:val.exported'),
         \ [1, 0, 1, 0, 1, 0, 1, 0], 'parser export marks')
   call s:Equal(data.declarations[2].line, 8, 'parser declaration line')
+  call s:Equal(map(copy(data.declarations[6].params), 'v:val.name'),
+        \ ['x', 'y', 'buf'], 'parser procedure parameters')
+  call s:Equal(map(copy(data.declarations[6].params), 'v:val.mode'),
+        \ [0, 0, 1], 'parser parameter modes')
+  call s:Equal(map(copy(data.declarations[6].params), 'v:val.type'),
+        \ ['INTEGER', 'INTEGER', 'ARRAY OF CHAR'], 'parser parameter types')
+  call s:Equal(data.declarations[6].params[2].line, 20, 'parser parameter line')
 
   let lex = oberon#parser#Parse(readfile(s:root . '/test/fixtures/LexFixture.obn'))
   call s:Equal(map(copy(lex.declarations), 'v:val.name'), ['Real', 'Text', 'Box'],
@@ -61,6 +68,24 @@ function! TestPartialParser() abort
   call s:Equal(partial.module, 'Partial', 'partial module name')
   call s:Equal(map(copy(partial.declarations), 'v:val.name'), ['A', 'B', 'T', 'P'],
         \ 'partial declarations survive unfinished procedure')
+
+  let complex = oberon#parser#Parse([
+        \ 'MODULE Complex;',
+        \ 'TYPE Callback = PROCEDURE (x: INTEGER);',
+        \ 'PROCEDURE (VAR self: Obj) Run*(a, b: INTEGER; c: ARRAY OF CHAR;',
+        \ '  d: Callback; VAR e: POINTER TO RECORD x: INTEGER END): BOOLEAN;',
+        \ 'BEGIN END Run;',
+        \ 'PROCEDURE NoParams; BEGIN END NoParams;',
+        \ 'END Complex.'])
+  call s:Equal(complex.declarations[1].name, 'Run', 'receiver procedure name')
+  call s:Equal(map(copy(complex.declarations[1].params), 'v:val.name'),
+        \ ['a', 'b', 'c', 'd', 'e'], 'complex procedure parameter names')
+  call s:Equal(map(copy(complex.declarations[1].params), 'v:val.mode'),
+        \ [0, 0, 0, 0, 1], 'complex procedure parameter modes')
+  call s:Equal(map(copy(complex.declarations[1].params), 'v:val.type'),
+        \ ['INTEGER', 'INTEGER', 'ARRAY OF CHAR', 'Callback',
+        \  'POINTER TO RECORD x : INTEGER END'], 'complex procedure parameter types')
+  call s:Equal(complex.declarations[2].params, [], 'parameterless procedure')
 endfunction
 
 function! TestDiscovery() abort
@@ -173,13 +198,27 @@ function! TestTree() abort
   call s:Equal(lines[0], 'FixtureMain (0)', 'module row')
   call s:Check(index(lines, '  CONST ExportedConst') >= 0, 'export row present')
   call s:Check(index(lines, '  Private (4)') >= 0, 'private group present')
+  let procedure_line = index(lines, '  PROCEDURE ExportedProc') + 1
+  call s:Check(procedure_line > 0, 'procedure row present')
+  call s:Equal(lines[procedure_line],
+        \ '    x : INTEGER', 'exported procedure parameter indent')
+  call s:Equal(lines[procedure_line + 1],
+        \ '    y : INTEGER', 'grouped parameter on separate line')
+  call s:Equal(lines[procedure_line + 2],
+        \ '    VAR buf : ARRAY OF CHAR', 'VAR parameter row')
 
-  let private_line = index(lines, '  Private (4)') + 1
+  let fixture_line = index(lines, 'FixtureMod (4)')
+  let private_line = index(lines, '  Private (4)', fixture_line) + 1
   call s:Check(foldclosed(private_line) >= 0, 'private group starts closed')
+  call cursor(fixture_line + 1, 1)
+  silent! normal! zo
   call cursor(private_line, 1)
   silent! normal! zo
   call s:Check(foldclosed(private_line) == -1, 'private group opens')
   call oberon#tree#Refresh()
+  call cursor(index(getline(1, '$'), 'FixtureMod (4)') + 1, 1)
+  silent! normal! zo
+  call cursor(private_line, 1)
   call s:Check(foldclosed(private_line) == -1, 'refresh preserves open private group')
 
   let export_line = index(lines, '  CONST ExportedConst') + 1
@@ -188,8 +227,81 @@ function! TestTree() abort
   call s:Equal(fnamemodify(bufname('%'), ':t'), 'FixtureMod.obn', 'tree jump opens module')
   call s:Equal(line('.'), 4, 'tree jump lands on declaration')
   call win_gotoid(treewin)
+
+  let parameter_line = index(getline(1, '$'), '    VAR buf : ARRAY OF CHAR') + 1
+  call cursor(index(getline(1, '$'), 'FixtureMod (4)') + 1, 1)
+  silent! normal! zo
+  call cursor(parameter_line, 1)
+  call oberon#tree#Activate()
+  call s:Equal(line('.'), 20, 'tree parameter jump lands on source line')
+  call s:Equal(col('.'), 44, 'tree parameter jump lands on identifier')
+  call win_gotoid(treewin)
   call oberon#tree#Toggle()
   call s:Check(!oberon#tree#IsOpen(), 'tree toggle closes')
+endfunction
+
+function! TestCommentToggle() abort
+  enew
+  setfiletype oberon
+  call setline(1, [
+        \ 'PROCEDURE Demo;',
+        \ '  x := 1;',
+        \ '',
+        \ 'BEGIN',
+        \ '  x := 2',
+        \ 'END Demo;'])
+
+  call cursor(2, 1)
+  call oberon#comment#Toggle()
+  call s:Equal(getline(2), '  (* x := 1; *)', 'single line comment')
+  call oberon#comment#Toggle()
+  call s:Equal(getline(2), '  x := 1;', 'single line uncomment')
+
+  call oberon#comment#Toggle(2, 5)
+  call s:Equal(getline(2), '  (* x := 1;', 'multiline comment opens at first line')
+  call s:Equal(getline(5), '  x := 2 *)', 'multiline comment closes at last line')
+  call s:Equal(getline(3), '', 'multiline comment preserves empty line')
+  call oberon#comment#Toggle(2, 5)
+  call s:Equal(getline(2), '  x := 1;', 'multiline comment restores first line')
+  call s:Equal(getline(5), '  x := 2', 'multiline comment restores last line')
+  call oberon#comment#Toggle(2, 5)
+  call oberon#comment#Toggle(2, 5)
+  call s:Equal(getline(2), '  x := 1;', 'repeated toggle restores multiline first line')
+  call s:Equal(getline(5), '  x := 2', 'repeated toggle restores multiline last line')
+
+  call setline(1, ['  (* nested (* inner *) comment *)'])
+  call cursor(1, 1)
+  call oberon#comment#Toggle(1, 1)
+  call s:Equal(getline(1), '  nested (* inner *) comment', 'nested comment removes only outer pair')
+
+  call setline(1, '  s := "*)";')
+  call cursor(1, 1)
+  call oberon#comment#Toggle(1, 1)
+  call s:Equal(getline(1), '  (* s := "*)"; *)', 'string containing close marker is commented')
+
+  call setline(1, ['  x := 1;', '  (* y := 2; *)'])
+  call oberon#comment#Toggle(1, 2)
+  call s:Equal(getline(1), '  (* x := 1;', 'mixed range wraps first line')
+  call s:Equal(getline(2), '  (* y := 2; *) *)', 'mixed range wraps existing comment')
+
+  call setline(1, ['', '   ', ''])
+  call oberon#comment#Toggle(1, 3)
+  call s:Equal(getline(1, 3), ['', '   ', ''], 'blank range is unchanged')
+
+  call setline(1, ['  a := 1;', '  b := 2;'])
+  execute '1,2OberonCommentToggle'
+  call s:Equal(getline(1), '  (* a := 1;', 'command comments range first line')
+  call s:Equal(getline(2), '  b := 2; *)', 'command comments range last line')
+  execute '1,2OberonCommentToggle'
+  call s:Equal(getline(1), '  a := 1;', 'command uncomments range first line')
+  call s:Equal(getline(2), '  b := 2;', 'command uncomments range last line')
+
+  enew
+  setfiletype text
+  call setline(1, 'plain text')
+  call cursor(1, 1)
+  call oberon#comment#Toggle()
+  call s:Equal(getline(1), 'plain text', 'non-Oberon buffer is unchanged')
 endfunction
 
 function! TestToggles() abort
@@ -226,6 +338,7 @@ call TestFiletypeDetection()
 call TestCompletion()
 call TestTree()
 call TestToggles()
+call TestCommentToggle()
 
 if empty(s:failures)
   call writefile(['OK: ' . s:checks . ' checks passed'], '/dev/stdout')

@@ -40,6 +40,11 @@ COMMANDS
 :OberonTreeToggle
   Open or close the module tree.
 
+:OberonCommentToggle
+  Comment or uncomment the current line, or the given range, using an Oberon
+  block comment. Accepts a visual/range selection and is a no-op outside
+  Oberon buffers. No mapping is installed by default.
+
 :OberonRefresh
   Clear the metadata cache and refresh the module tree.
 
@@ -51,7 +56,8 @@ The tree lists modules found using the OBNC search rules: the current
 directory, OBNC_IMPORT_PATH and first-level library subdirectories. Exported
 declarations are shown directly; private declarations are grouped and start
 folded. Press Enter or double-click a declaration to jump to it, and use za to
-open or close a group.
+open or close a group. Parameters of procedures are listed below each
+procedure, one per line and indented by two spaces.
 
 ==============================================================================
 COMPLETION

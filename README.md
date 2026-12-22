@@ -8,9 +8,11 @@ and does not require external plugins.
 - Toggleable keyword highlighting using bold style only, without colors.
 - A sidebar tree of all discovered modules with exported and private
   declarations. Exported declarations are shown immediately; private
-  declarations are placed in a collapsible group.
+  declarations are placed in a collapsible group. Procedure parameters are
+  listed on separate indented lines.
 - Completion of exported identifiers after `module.`. By default, the menu
   opens automatically after a dot; invoke it manually with `CTRL-X CTRL-O`.
+- Toggling Oberon block comments for the current line or a selected range.
 - Support for `.obn`, `.Mod`, `.mod`, and `.ob2` files.
 
 ## Installation
@@ -41,10 +43,13 @@ let g:oberon_tree_width = 32
 - `:OberonCompletionToggle` — enable or disable completion.
 - `:OberonTree` — open the sidebar tree.
 - `:OberonTreeToggle` — open or close the sidebar tree.
+- `:OberonCommentToggle` — comment or uncomment the current line or range.
 - `:OberonRefresh` — rebuild the index and tree.
 
 In the tree, `Enter` or double-click jumps to a declaration, and `za` folds or
-unfolds groups.
+unfolds groups. Procedure parameters are shown one per line below the
+procedure. Assign `:OberonCommentToggle` to a mapping or use it from visual
+mode with `:'<,'>OberonCommentToggle`; no key is bound by default.
 
 ## Module Discovery
 

@@ -17,7 +17,7 @@ VAR
   ExportedVar*: INTEGER;
   HiddenVar: INTEGER;
 
-PROCEDURE ExportedProc*(x: INTEGER): INTEGER;
+PROCEDURE ExportedProc*(x, y: INTEGER; VAR buf: ARRAY OF CHAR): INTEGER;
   VAR
     local: INTEGER;
 

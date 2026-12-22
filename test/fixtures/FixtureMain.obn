@@ -7,9 +7,10 @@ IMPORT
 
 VAR
   x: INTEGER;
+  buf: ARRAY 3 OF CHAR;
 
 BEGIN
-  x := Alias.ExportedProc(Alias.ExportedConst);
+  x := Alias.ExportedProc(Alias.ExportedConst, 2, buf);
   x := Alias.ExportedVar;
   Out.Int(x, 0);
   Out.Ln
