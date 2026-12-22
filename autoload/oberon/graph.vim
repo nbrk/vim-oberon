@@ -1351,18 +1351,20 @@ function! s:RenderBlocks(title, blocks, model, mode, winid, header) abort
   endwhile
 
   for block in blocks
-    let start_byte = s:ByteColumn(cells[block.top_y], block.x)
-    let box_text = join(cells[block.top_y][block.x : block.x + block.width - 1], '')
-    let item = {
-          \ 'kind': block.kind, 'key': 'block:' . block.id,
-          \ 'comp': block.id, 'label': block.label,
-          \ 'line': base_line + block.top_y + 1,
-          \ 'col': start_byte,
-          \ 'end_col': start_byte + strlen(box_text) - 1}
-    if block.kind ==# 'module'
-      let item.module = block.label
-    endif
-    call add(items, item)
+    for row_y in [block.top_y, block.middle_y, block.bottom_y]
+      let start_byte = s:ByteColumn(cells[row_y], block.x)
+      let row_text = join(cells[row_y][block.x : block.x + block.width - 1], '')
+      let item = {
+            \ 'kind': block.kind, 'key': 'block:' . block.id,
+            \ 'comp': block.id, 'label': block.label,
+            \ 'line': base_line + row_y + 1,
+            \ 'col': start_byte,
+            \ 'end_col': start_byte + strlen(row_text) - 1}
+      if block.kind ==# 'module'
+        let item.module = block.label
+      endif
+      call add(items, item)
+    endfor
   endfor
 
   call s:AddConnectionLines(lines, items, internal, portals, a:model, chars)

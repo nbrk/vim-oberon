@@ -492,6 +492,19 @@ function! TestGraph() abort
     call s:Equal(fnamemodify(bufname('%'), ':t'), 'Main.obn', 'graph jump opens module')
     call s:Check(oberon#graph#IsOpen(), 'graph stays open after module jump')
 
+    call oberon#graph#Open()
+    call win_gotoid(graphwin)
+    let main_page = s:GraphItem('v:val.kind ==# "page" && v:val.page =~# "^page:" && v:val.page !=# "page:Island"')
+    call cursor(main_page.line, get(main_page, 'col', 1))
+    call oberon#graph#Activate()
+    let main_block = s:GraphItem('v:val.kind ==# "module" && v:val.module ==# "Main"')
+    call s:Check(getline(main_block.line + 1) =~# 'Main', 'graph module name is inside block')
+    call cursor(main_block.line + 1, stridx(getline(main_block.line + 1), 'Main') + 1)
+    call oberon#graph#Activate()
+    call s:Equal(fnamemodify(bufname('%'), ':t'), 'Main.obn',
+          \ 'graph enter on module name opens module')
+    call s:Check(oberon#graph#IsOpen(), 'graph stays open after module name jump')
+
     let g:oberon_graph_max_blocks = 2
     call oberon#graph#Open()
     call win_gotoid(graphwin)
@@ -532,6 +545,13 @@ function! TestGraph() abort
           \ 'graph here includes consumers and dependencies')
     call s:Check(join(getline(1, '$'), "\n") =~# '──>',
           \ 'graph here draws module arrows')
+
+    let shared_block = s:GraphItem('v:val.kind ==# "module" && v:val.module ==# "Shared"')
+    call cursor(shared_block.line + 1, stridx(getline(shared_block.line + 1), 'Shared') + 1)
+    call oberon#graph#Activate()
+    call s:Equal(fnamemodify(bufname('%'), ':t'), 'Shared.obn',
+          \ 'graph here enter on module name opens module')
+    call s:Check(oberon#graph#IsOpen(), 'graph here stays open after module name jump')
 
     let graphwin = filter(getwininfo(), 'getbufvar(v:val.bufnr, "oberon_graph", 0)')[0].winid
     call win_gotoid(graphwin)
