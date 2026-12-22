@@ -944,12 +944,17 @@ function! s:PageTitleForKey(model, page_key) abort
   return a:page_key
 endfunction
 
-function! s:AddPortalLines(lines, items, portals, model, chars) abort
-  if empty(a:portals)
-    return
-  endif
+function! s:AddConnectionLines(lines, items, internal, portals, model, chars) abort
   call s:AddLine(a:lines, a:items, '', {})
   call s:AddLine(a:lines, a:items, 'Connections:', {})
+  if empty(a:internal) && empty(a:portals)
+    call s:AddLine(a:lines, a:items, '  (none)', {})
+    return
+  endif
+  for edge in a:internal
+    call s:AddLine(a:lines, a:items,
+          \ '  ' . edge.from_label . a:chars.arrow . edge.to_label, {})
+  endfor
   for edge in a:portals
     let page_title = s:PageTitleForKey(a:model, edge.target_page)
     call s:AddLine(a:lines, a:items,
@@ -1038,7 +1043,7 @@ function! s:RenderBlocks(title, blocks, model, mode, winid, header) abort
   endif
   call s:AddLine(lines, items, '', {})
   if empty(blocks)
-    call s:AddLine(lines, items, '  (none)', {})
+    call s:AddConnectionLines(lines, items, [], [], a:model, chars)
     call s:RenderBuffer(lines, items, a:winid)
     return
   endif
@@ -1360,7 +1365,7 @@ function! s:RenderBlocks(title, blocks, model, mode, winid, header) abort
     call add(items, item)
   endfor
 
-  call s:AddPortalLines(lines, items, portals, a:model, chars)
+  call s:AddConnectionLines(lines, items, internal, portals, a:model, chars)
 
   call s:RenderBuffer(lines, items, a:winid)
 endfunction

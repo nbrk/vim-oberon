@@ -49,12 +49,21 @@ function! TestGraphLongEdges() abort
           \ 'long edge test draws direct arrow from lower module')
     call s:Check(text =~# '┌[^\n]*┐',
           \ 'long edge test preserves module boxes')
+    call s:Check(index(getline(1, '$'), 'Connections:') >= 0 &&
+          \ index(getline(1, '$'), '  Main ──> A') >= 0 &&
+          \ index(getline(1, '$'), '  Main ──> B') >= 0 &&
+          \ index(getline(1, '$'), '  Main ──> Shared') >= 0 &&
+          \ index(getline(1, '$'), '  A ──> Shared') >= 0 &&
+          \ index(getline(1, '$'), '  B ──> Shared') >= 0,
+          \ 'long edge test lists internal connections')
 
     let g:oberon_graph_ascii = 1
     call oberon#graph#Refresh()
     let ascii = join(getline(1, '$'), "\n")
     call s:Check(ascii =~# '->' && ascii !~# '─\|│',
           \ 'long edge test draws ascii arrows only')
+    call s:Check(index(getline(1, '$'), '  Main -> A') >= 0,
+          \ 'long edge test lists ascii connections')
   finally
     let g:oberon_graph_ascii = previous_ascii
     execute 'cd ' . fnameescape(previous)
@@ -140,7 +149,9 @@ function! TestGraphDirectVerticalEdges() abort
           \ 'direct vertical edge reaches upper target')
     call s:Check(text =~# '│ B │─┘',
           \ 'direct vertical edge starts from lower source')
-    call s:Check(lines[-1] =~# '└.*┘$' && lines[-1] !~# '│$',
+    let connections_line = index(lines, 'Connections:')
+    let diagram_lines = connections_line > 0 ? lines[: connections_line - 2] : lines
+    call s:Check(diagram_lines[-1] =~# '└.*┘$' && diagram_lines[-1] !~# '│$',
           \ 'direct vertical edge has no dangling tail')
 
     let g:oberon_graph_ascii = 1
@@ -435,11 +446,10 @@ function! TestGraph() abort
     call s:Check(index(getline(1, '$'), 'Oberon Graph: B +4') >= 0, 'graph page opens')
     call s:Check(join(getline(1, '$'), "\n") =~# '──>' && join(getline(1, '$'), "\n") =~# 'Main.*A',
           \ 'graph page draws module arrows')
-    call s:Check(join(getline(1, '$'), "\n") !~# 'Main ──> A',
-          \ 'graph page omits internal arrows from connections list')
     call s:Check(index(getline(1, '$'), 'Connections:') >= 0 &&
+          \ index(getline(1, '$'), '  Main ──> A') >= 0 &&
           \ index(getline(1, '$'), '  Main ──> <Missing>  [External]') >= 0,
-          \ 'graph page keeps cross-page connections')
+          \ 'graph page lists internal and cross-page connections')
     call s:Check(join(getline(1, '$'), "\n") =~# 'Cycle {CycleX, CycleY}',
           \ 'graph page collapses SCC')
 
