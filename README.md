@@ -17,6 +17,9 @@ and does not require external plugins.
 - Completion of exported identifiers after `module.`. By default, the menu
   opens automatically after a dot; invoke it manually with `CTRL-X CTRL-O`.
 - Toggling Oberon block comments for the current line or a selected range.
+- Formatting Oberon-07/Oberon-2 modules with configurable line width and a
+  safe no-change policy for invalid input. Indentation and declaration
+  alignment use TAB characters.
 - Support for `.obn`, `.Mod`, `.mod`, and `.ob2` files.
 
 ## Installation
@@ -39,12 +42,16 @@ let g:oberon_tree_autoopen = 0
 let g:oberon_tree_width = 32
 let g:oberon_graph_max_blocks = 20
 let g:oberon_graph_ascii = 0
+let g:oberon_format_width = 80
 ```
 
 `g:oberon_tree_autoopen = 1` opens the tree when entering an Oberon buffer.
 `g:oberon_graph_max_blocks` controls how many blocks a diagram page shows
 before collapsing levels into groups. `g:oberon_graph_ascii = 1` forces ASCII
-borders and arrows.
+borders and arrows. `g:oberon_format_width` sets the preferred formatter
+width; `b:oberon_format_width` overrides it for one buffer. Oberon buffers
+use TAB indentation (`noexpandtab`) and do not override `tabstop` or
+`shiftwidth`.
 
 ## Commands
 
@@ -58,6 +65,8 @@ borders and arrows.
 - `:OberonArchitect` — preview a module sketch and create missing module
   scaffolds in the current directory.
 - `:OberonCommentToggle` — comment or uncomment the current line or range.
+- `:OberonFormat` — format the current Oberon module. Invalid input leaves the
+  buffer unchanged and reports the source position.
 - `:OberonRefresh` — rebuild the index, tree, and open diagram.
 
 In the tree, `Enter` or double-click jumps to a declaration, and `za` folds or
@@ -80,6 +89,24 @@ Dependencies are drawn as arrows between module blocks. `OberonGraphHere`
 places the current module in a two-hop neighbourhood. Pages larger than
 `g:oberon_graph_max_blocks` first show level groups; entering a group shows
 its modules and links to modules on other pages.
+
+## Formatting on Save
+
+Formatting on save is opt-in. Add a `BufWritePre` autocommand to format Oberon
+files before Vim writes them:
+
+```vim
+augroup oberon_format_on_save
+  autocmd!
+  autocmd BufWritePre *.obn,*.Mod,*.mod,*.ob2 OberonFormat
+augroup END
+```
+
+`:OberonFormat` is a no-op outside Oberon buffers. If the module cannot be
+parsed, the buffer is left unchanged, the error position is reported, and the
+save still completes. The formatter indents with TAB characters and aligns
+consecutive `CONST`, `TYPE`, and `VAR` declarations, as well as consecutive
+record fields, with TABs at `:` and `=`.
 
 ## Module Discovery
 

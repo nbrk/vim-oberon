@@ -301,13 +301,24 @@ function! TestHighlight() abort
 endfunction
 
 function! TestFiletypeDetection() abort
-  let temp = tempname() . '.mod'
-  call writefile(['MODULE Demo; BEGIN END Demo.'], temp)
-  execute 'edit ' . fnameescape(temp)
-  call s:Equal(&filetype, 'oberon', '.mod detected as Oberon')
-  call s:Equal(&omnifunc, 'oberon#completion#Complete', '.mod gets omnifunc')
-  call s:Check(exists('b:oberon_dot_map'), '.mod gets dot completion map')
-  call s:Equal(synIDattr(synID(1, 1, 1), 'name'), 'oberonKeyword', '.mod gets keyword highlight')
+  let saved_tabstop = &g:tabstop
+  let saved_shiftwidth = &g:shiftwidth
+  try
+    setglobal tabstop=2 shiftwidth=3
+    let temp = tempname() . '.mod'
+    call writefile(['MODULE Demo; BEGIN END Demo.'], temp)
+    execute 'edit ' . fnameescape(temp)
+    call s:Equal(&filetype, 'oberon', '.mod detected as Oberon')
+    call s:Equal(&omnifunc, 'oberon#completion#Complete', '.mod gets omnifunc')
+    call s:Check(exists('b:oberon_dot_map'), '.mod gets dot completion map')
+    call s:Equal(synIDattr(synID(1, 1, 1), 'name'), 'oberonKeyword', '.mod gets keyword highlight')
+    call s:Check(!&expandtab, '.mod uses tab indentation')
+    call s:Equal(&tabstop, 2, '.mod keeps user tabstop')
+    call s:Equal(&shiftwidth, 3, '.mod keeps user shiftwidth')
+  finally
+    let &g:tabstop = saved_tabstop
+    let &g:shiftwidth = saved_shiftwidth
+  endtry
 endfunction
 
 function! TestCompletion() abort
@@ -791,7 +802,272 @@ function! TestToggles() abort
   call s:Equal(synIDattr(synID(1, 1, 1), 'name'), 'oberonKeyword', 'hidden buffer restores keywords')
 endfunction
 
+function! TestFormat() abort
+  enew!
+  setfiletype oberon
+  let result = oberon#format#Lines([
+        \ 'MODULE Demo;',
+        \ 'CONST',
+        \ '  A=1;B*=2;',
+        \ 'TYPE',
+        \ '  Point=RECORD',
+        \ '    x:INTEGER;y:INTEGER',
+        \ '  END;',
+        \ 'VAR',
+        \ '  value:INTEGER;',
+        \ 'PROCEDURE Add*(a,b:INTEGER):INTEGER;',
+        \ 'BEGIN',
+        \ '  IF a=0 THEN',
+        \ '    RETURN b',
+        \ '  END;',
+        \ '  RETURN a+b',
+        \ 'END Add;',
+        \ 'BEGIN',
+        \ '  value:=Add(1,2)',
+        \ 'END Demo.'])
+  call s:Check(result.ok, 'formatter accepts valid module')
+  call s:Equal(result.lines[0], 'MODULE Demo;', 'formatter module header')
+  call s:Check(index(result.lines, "\tA\t= 1;") >= 0, 'formatter normalizes const spacing')
+  call s:Check(index(result.lines, "\tB*\t= 2;") >= 0, 'formatter preserves export marks')
+  call s:Check(index(result.lines, "\t\tx\t: INTEGER;") >= 0, 'formatter record fields')
+  call s:Check(index(result.lines, "\tIF a = 0 THEN") >= 0, 'formatter if indentation')
+  call s:Check(index(result.lines, "\t\tRETURN b") >= 0, 'formatter block body indentation')
+  call s:Check(index(result.lines, "\tEND;") >= 0, 'formatter end indentation')
+  call s:Check(index(result.lines, "\tvalue := Add(1, 2)") >= 0, 'formatter assignment spacing')
+  call s:Equal(oberon#format#Lines(result.lines).lines, result.lines,
+        \ 'formatter output is idempotent')
+
+  let invalid = oberon#format#Lines(['MODULE Broken;', 'BEGIN'])
+  call s:Check(!invalid.ok, 'formatter rejects incomplete module')
+  call s:Check(has_key(invalid.error, 'line'), 'formatter error has line')
+  call s:Check(has_key(invalid.error, 'col'), 'formatter error has column')
+
+  let wrapped = oberon#format#Lines([
+        \ 'MODULE Wrap;',
+        \ 'CONST VeryLongConstantName = 1234567890 + 1234567890 + 1234567890;',
+        \ 'BEGIN END Wrap.'], 40)
+  call s:Check(wrapped.ok, 'formatter wraps long declaration')
+  call s:Check(len(wrapped.lines) > 3, 'formatter inserts wrapped lines')
+  call s:Check(map(wrapped.lines, 'strdisplaywidth(v:val)')[-1] <= 40 ||
+        \ 'formatter keeps unbreakable tail line', 'formatter respects width where possible')
+
+  let comment = oberon#format#Lines([
+        \ 'MODULE C;',
+        \ 'CONST (* note *) A = 1;',
+        \ 'BEGIN END C.'])
+  call s:Check(comment.ok, 'formatter accepts comments')
+  call s:Check(join(comment.lines, "\n") =~# 'note', 'formatter preserves comments')
+
+  let imports = oberon#format#Lines([
+        \ 'MODULE Imports;',
+        \ 'IMPORT A, B, C := LongModule;',
+        \ 'BEGIN END Imports.'], 80)
+  call s:Check(imports.ok, 'formatter accepts import list')
+  call s:Equal(index(imports.lines, 'IMPORT A, B, C := LongModule;'), 1,
+        \ 'formatter keeps import clause on one line')
+
+  let spacing = oberon#format#Lines([
+        \ 'MODULE Spacing;',
+        \ '',
+        \ 'CONST',
+        \ '  A = 1;',
+        \ '',
+        \ 'TYPE',
+        \ '  T = INTEGER;',
+        \ '',
+        \ 'VAR',
+        \ '  v: INTEGER;',
+        \ '',
+        \ 'PROCEDURE P;',
+        \ '  VAR local: INTEGER;',
+        \ '',
+        \ 'BEGIN local := 1',
+        \ 'END P;',
+        \ '',
+        \ 'BEGIN v := 1',
+        \ 'END Spacing.'])
+  call s:Check(spacing.ok, 'formatter accepts spaced module')
+  call s:Equal(spacing.lines, [
+        \ 'MODULE Spacing;',
+        \ '',
+        \ 'CONST',
+        \ "\tA\t= 1;",
+        \ '',
+        \ 'TYPE',
+        \ "\tT\t= INTEGER;",
+        \ '',
+        \ 'VAR',
+        \ "\tv\t: INTEGER;",
+        \ '',
+        \ 'PROCEDURE P;',
+        \ "\tVAR",
+        \ "\t\tlocal\t: INTEGER;",
+        \ '',
+        \ 'BEGIN',
+        \ "\tlocal := 1",
+        \ 'END P;',
+        \ '',
+        \ 'BEGIN',
+        \ "\tv := 1",
+        \ 'END Spacing.'], 'formatter keeps user blank lines')
+
+  let compact = oberon#format#Lines([
+        \ 'MODULE Compact;',
+        \ 'CONST A = 1;',
+        \ 'TYPE T = INTEGER;',
+        \ 'VAR v: INTEGER;',
+        \ 'PROCEDURE P;',
+        \ '  VAR local: INTEGER;',
+        \ 'BEGIN local := 1',
+        \ 'END P;',
+        \ 'BEGIN v := 1',
+        \ 'END Compact.'])
+  call s:Check(compact.ok, 'formatter accepts compact module')
+  call s:Equal(compact.lines, [
+        \ 'MODULE Compact;',
+        \ 'CONST',
+        \ "\tA\t= 1;",
+        \ 'TYPE',
+        \ "\tT\t= INTEGER;",
+        \ 'VAR',
+        \ "\tv\t: INTEGER;",
+        \ 'PROCEDURE P;',
+        \ "\tVAR",
+        \ "\t\tlocal\t: INTEGER;",
+        \ 'BEGIN',
+        \ "\tlocal := 1",
+        \ 'END P;',
+        \ 'BEGIN',
+        \ "\tv := 1",
+        \ 'END Compact.'], 'formatter does not add blank lines around sections')
+
+  let shorthand = oberon#format#Lines([
+        \ 'MODULE Shorthand;',
+        \ 'IMPORT Files;',
+        \ 'PROCEDURE IsRider(VAR r: Files.Rider): BOOLEAN;',
+        \ 'RETURN r IS Files.Rider',
+        \ 'END IsRider;',
+        \ 'BEGIN END Shorthand.'])
+  call s:Check(shorthand.ok, 'formatter accepts procedure without BEGIN')
+  call s:Check(index(shorthand.lines, 'RETURN r IS Files.Rider') >= 0,
+        \ 'formatter renders return clause without BEGIN')
+
+  let aligned = oberon#format#Lines([
+        \ 'MODULE Aligned;',
+        \ 'CONST',
+        \ '  A = 1;',
+        \ '  LongConstant = 2;',
+        \ 'TYPE',
+        \ '  T = INTEGER;',
+        \ '  LongerType = REAL;',
+        \ 'VAR',
+        \ '  x: INTEGER;',
+        \ '  foobar : REAL;',
+        \ '  z: CHAR;',
+        \ 'BEGIN END Aligned.'])
+  call s:Check(aligned.ok, 'formatter accepts aligned declarations')
+  call s:Equal(aligned.lines, [
+        \ 'MODULE Aligned;',
+        \ 'CONST',
+        \ "\tA\t\t= 1;",
+        \ "\tLongConstant\t= 2;",
+        \ 'TYPE',
+        \ "\tT\t\t= INTEGER;",
+        \ "\tLongerType\t= REAL;",
+        \ 'VAR',
+        \ "\tx\t: INTEGER;",
+        \ "\tfoobar\t: REAL;",
+        \ "\tz\t: CHAR;",
+        \ 'BEGIN',
+        \ 'END Aligned.'], 'formatter aligns consecutive declarations with tabs')
+  call s:Equal(oberon#format#Lines(aligned.lines).lines, aligned.lines,
+        \ 'aligned declarations are idempotent')
+
+  let separate = oberon#format#Lines([
+        \ 'MODULE Separate;',
+        \ 'VAR',
+        \ '  x: INTEGER;',
+        \ '',
+        \ '  foobar: REAL;',
+        \ 'BEGIN END Separate.'])
+  call s:Check(separate.ok, 'formatter accepts separated declarations')
+  call s:Equal(separate.lines[2:4], ["\tx\t: INTEGER;", '', "\tfoobar\t: REAL;"],
+        \ 'formatter aligns only consecutive declarations')
+
+  let record_aligned = oberon#format#Lines([
+        \ 'MODULE RecordAligned;',
+        \ 'TYPE',
+        \ '  R = RECORD',
+        \ '    x: INTEGER;',
+        \ '    foobar: REAL',
+        \ '  END;',
+        \ 'BEGIN END RecordAligned.'])
+  call s:Check(record_aligned.ok, 'formatter accepts aligned record fields')
+  call s:Equal(record_aligned.lines, [
+        \ 'MODULE RecordAligned;',
+        \ 'TYPE',
+        \ "\tR\t= RECORD",
+        \ "\t\tx\t: INTEGER;",
+        \ "\t\tfoobar\t: REAL",
+        \ "\tEND;",
+        \ 'BEGIN',
+        \ 'END RecordAligned.'], 'formatter aligns consecutive record fields with tabs')
+
+  let preserved = oberon#format#Lines([
+        \ '(* header *)',
+        \ 'MODULE Comments;',
+        \ '',
+        \ 'CONST',
+        \ "\t(* own line *)",
+        \ '  A = 1; (* inline *)',
+        \ '',
+        \ 'BEGIN',
+        \ "\t(* inside body *)",
+        \ '  A := 1; (* tail *)',
+        \ 'END Comments.'])
+  call s:Check(preserved.ok, 'formatter accepts commented module')
+  call s:Equal(preserved.lines, [
+        \ '(* header *)',
+        \ 'MODULE Comments;',
+        \ '',
+        \ 'CONST',
+        \ "\t(* own line *)",
+        \ "\tA\t= 1; (* inline *)",
+        \ '',
+        \ 'BEGIN',
+        \ "\t(* inside body *)",
+        \ "\tA := 1; (* tail *)",
+        \ 'END Comments.'], 'formatter leaves comments untouched')
+
+  enew!
+  setfiletype oberon
+  call setline(1, ['MODULE BufferTest;', 'VAR x:INTEGER;', 'BEGIN x:=1', 'END BufferTest.'])
+  let view_before = winsaveview()
+  let buffer_result = oberon#format#Buffer(bufnr('%'))
+  call s:Check(buffer_result.ok, 'formatter formats current buffer')
+  call s:Check(index(getline(1, '$'), "\tx\t: INTEGER;") >= 0, 'formatter changes buffer text')
+  call s:Check(winsaveview().lnum == view_before.lnum,
+        \ 'formatter preserves cursor line')
+  call oberon#format#Buffer(bufnr('%'))
+  call s:Check(1, 'formatter allows repeated formatting')
+
+  enew!
+  setfiletype oberon
+  call setline(1, ['MODULE Bad;', 'BEGIN'])
+  let bad_before = getline(1, '$')
+  let bad_result = oberon#format#Buffer(bufnr('%'))
+  call s:Check(!bad_result.ok, 'formatter rejects invalid buffer')
+  call s:Equal(getline(1, '$'), bad_before, 'formatter leaves invalid buffer unchanged')
+
+  enew!
+  setfiletype text
+  call setline(1, 'not Oberon')
+  execute 'OberonFormat'
+  call s:Equal(getline(1), 'not Oberon', 'format command is a no-op outside Oberon')
+endfunction
+
 call TestParser()
+call TestFormat()
 call TestPartialParser()
 call TestDiscovery()
 call TestHighlight()

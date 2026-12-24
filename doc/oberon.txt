@@ -24,6 +24,13 @@ SETTINGS
 *g:oberon_tree_width*
   Width of the tree window in columns. Default: 32.
 
+*g:oberon_format_width*
+  Preferred formatter line width. A buffer-local b:oberon_format_width
+  overrides it. Default: 80.
+
+Oberon buffers use TAB indentation and do not override 'tabstop' or
+'shiftwidth'; their configured values are kept.
+
 ==============================================================================
 COMMANDS
 ==============================================================================
@@ -44,6 +51,14 @@ COMMANDS
   Comment or uncomment the current line, or the given range, using an Oberon
   block comment. Accepts a visual/range selection and is a no-op outside
   Oberon buffers. No mapping is installed by default.
+
+:OberonFormat
+  Format the current Oberon-07/Oberon-2 module. The command is a no-op outside
+  Oberon buffers. On lexical or syntactic errors the buffer is left unchanged
+  and the error position is reported. Formatting is not enabled on save by
+  default; add a BufWritePre autocmd to opt in. Indentation uses TAB
+  characters. Consecutive CONST, TYPE, and VAR declarations and consecutive
+  record fields are aligned with TABs at ':' and '='.
 
 :OberonRefresh
   Clear the metadata cache and refresh the module tree.
