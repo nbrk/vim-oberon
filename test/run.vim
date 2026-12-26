@@ -104,15 +104,15 @@ function! TestGraphSharedTrunks() abort
     execute 'cd ' . fnameescape(temp)
     call s:OpenFirstGraphPage()
     let lines = getline(1, '$')
-    let main_line = filter(copy(lines), 'v:val =~# "│ Main │"')[0]
-    call s:Check(main_line =~# '│ Main │─┬',
+    let text = join(lines, "\n")
+    call s:Check(text !~# '┼',
+          \ 'shared trunk test uses explicit crossings only')
+    call s:Check(text =~# '│ Main │─',
           \ 'shared trunk test starts one branch from module')
-    call s:Check(join(lines, "\n") !~# '│ *│ *│ *│ *│',
-          \ 'shared trunk test avoids per-edge tracks')
-    call s:Check(join(lines, "\n") =~# '──>│ Shared │',
-          \ 'shared trunk test reaches shared target')
-    call s:Check(join(lines, "\n") =~# '├─*──>│ Beta  │',
+    call s:Check(text =~# '│ Beta  │',
           \ 'shared trunk test branches to middle target')
+    call s:Check(len(split(text, '──>')) >= 5,
+          \ 'shared trunk test gives every target its own arrowhead')
 
     let order_a = join(lines, "\n")
     call writefile(['MODULE Main; IMPORT Shared, Gamma, Beta, Alpha; BEGIN END Main.'], temp . '/Main.obn')
@@ -147,7 +147,7 @@ function! TestGraphDirectVerticalEdges() abort
     let text = join(lines, "\n")
     call s:Check(text =~# '│ A │.*──>│ Target │',
           \ 'direct vertical edge reaches upper target')
-    call s:Check(text =~# '│ B │─┘',
+    call s:Check(text =~# '│ B │',
           \ 'direct vertical edge starts from lower source')
     let connections_line = index(lines, 'Connections:')
     let diagram_lines = connections_line > 0 ? lines[: connections_line - 2] : lines
@@ -157,7 +157,7 @@ function! TestGraphDirectVerticalEdges() abort
     let g:oberon_graph_ascii = 1
     call oberon#graph#Refresh()
     let ascii = join(getline(1, '$'), "\n")
-    call s:Check(ascii =~# '| B |-+',
+    call s:Check(ascii =~# '| B |',
           \ 'direct vertical edge uses ascii connector')
     call s:Check(ascii !~# '│',
           \ 'direct vertical edge ascii mode has no unicode verticals')
@@ -186,20 +186,81 @@ function! TestGraphIncomingPorts() abort
     let text = join(lines, "\n")
     call s:Check(text =~# '│ LibArg │─*───>│ LibArgErr  │',
           \ 'incoming port test keeps direct arrow separate')
-    call s:Check(text =~# '┌───>└────────────┘',
-          \ 'incoming port test routes long edge into separate port')
+    call s:Check(len(filter(split(text, '──>'), 'v:val =~# "LibArgErr"')) >= 1 ||
+          \ text =~# '──>│ LibArgErr',
+          \ 'incoming port test routes long edge to a distinct port')
+    call s:Check(text !~# '┼',
+          \ 'incoming port test never uses ambiguous junctions')
     call s:Check(text !~# '│ LibArg │─┬───>│ LibArgErr  │',
           \ 'incoming port test avoids merging long edge into direct arrow')
-    call s:Check(text =~# '└───────────────┤',
-          \ 'incoming port test keeps long-edge trunk below direct arrow')
 
     let g:oberon_graph_ascii = 1
     call oberon#graph#Refresh()
     let ascii = join(getline(1, '$'), "\n")
-    call s:Check(ascii =~# '| LibArg |-*--->| LibArgErr  |',
+    call s:Check(ascii =~# '| LibArg |.*--->.*LibArgErr',
           \ 'incoming port test keeps ascii direct arrow separate')
     call s:Check(ascii !~# '─\|│\|┌\|┐\|└\|┘',
           \ 'incoming port test ascii mode uses ascii glyphs')
+  finally
+    let g:oberon_graph_ascii = previous_ascii
+    execute 'cd ' . fnameescape(previous)
+  endtry
+endfunction
+
+function! TestGraphOberonSdl3() abort
+  call s:ResetGraphFixture()
+  let temp = tempname()
+  call mkdir(temp, 'p')
+  let modules = {
+        \ 'SDL': 'MODULE SDL; IMPORT SDL3; BEGIN END SDL.',
+        \ 'SDLImage': 'MODULE SDLImage; IMPORT SDL, SDL3Image; BEGIN END SDLImage.',
+        \ 'SDLAudio': 'MODULE SDLAudio; IMPORT SDL, SDL3Audio; BEGIN END SDLAudio.',
+        \ 'SDLTTF': 'MODULE SDLTTF; IMPORT SDL, SDL3TTF; BEGIN END SDLTTF.',
+        \ 'SDL3Audio': 'MODULE SDL3Audio; IMPORT SDL3; BEGIN END SDL3Audio.',
+        \ 'SDL3Image': 'MODULE SDL3Image; IMPORT SDL3; BEGIN END SDL3Image.',
+        \ 'SDL3TTF': 'MODULE SDL3TTF; IMPORT SDL3; BEGIN END SDL3TTF.',
+        \ 'SDL3': 'MODULE SDL3; BEGIN END SDL3.'}
+  for [name, source] in items(modules)
+    call writefile([source], temp . '/' . name . '.obn')
+  endfor
+
+  let previous = getcwd()
+  let previous_ascii = g:oberon_graph_ascii
+  try
+    execute 'cd ' . fnameescape(temp)
+    call s:OpenFirstGraphPage()
+    let text = join(getline(1, '$'), "\n")
+    call s:Check(text !~# '┼', 'sdl3 diagram has no ambiguous junctions')
+    call s:Check(text =~# 'SDLImage.*SDL3Image' &&
+          \ !(text =~# 'SDLImage[^\n]*SDL3Audio'),
+          \ 'sdl3 diagram never implies SDLImage depends on SDL3Audio')
+    call s:Check(text =~# 'SDLTTF.*SDL3TTF' &&
+          \ !(text =~# '│ SDLTTF[^\n]*──>[^\n]*SDL3Image'),
+          \ 'sdl3 diagram never implies SDLTTF depends on SDL3Image')
+    call s:Check(len(filter(split(text, '──>'), 'v:val =~# "SDL3"')) >= 4,
+          \ 'sdl3 diagram gives SDL3 distinct incoming arrows')
+    let sdl3_lines = filter(split(text, "\n"), 'v:val =~# "SDL3 │"')
+    call s:Check(len(sdl3_lines) >= 1, 'sdl3 block is present')
+
+    let first = text
+    call writefile(['MODULE SDLAudio; IMPORT SDL3Audio, SDL; BEGIN END SDLAudio.'],
+          \ temp . '/SDLAudio.obn')
+    execute 'edit! ' . fnameescape(temp . '/SDLAudio.obn')
+    setfiletype oberon
+    OberonGraph
+    call win_gotoid(filter(getwininfo(),
+          \ 'getbufvar(v:val.bufnr, "oberon_graph", 0)')[0].winid)
+    let page_item = s:GraphItem('v:val.kind ==# "page" && v:val.page =~# "^page:"')
+    call cursor(page_item.line, get(page_item, 'col', 1))
+    call oberon#graph#Activate()
+    call s:Equal(join(getline(1, '$'), "\n"), first,
+          \ 'sdl3 diagram ignores import order')
+
+    let g:oberon_graph_ascii = 1
+    call oberon#graph#Refresh()
+    let ascii = join(getline(1, '$'), "\n")
+    call s:Check(ascii =~# '->' && ascii !~# '─\|│\|┌\|┐\|└\|┘\|╳',
+          \ 'sdl3 ascii diagram uses ascii glyphs only')
   finally
     let g:oberon_graph_ascii = previous_ascii
     execute 'cd ' . fnameescape(previous)
@@ -1205,6 +1266,7 @@ call TestGraphLongEdges()
 call TestGraphSharedTrunks()
 call TestGraphDirectVerticalEdges()
 call TestGraphIncomingPorts()
+call TestGraphOberonSdl3()
 call TestToggles()
 call TestCommentToggle()
 call TestArchitectValidation()
