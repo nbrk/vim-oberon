@@ -1985,8 +1985,8 @@ function! s:RenderModule(module, width) abort
   endfor
 
   if !empty(a:module.begin_tok)
-    call add(lines, s:Indent(1) . 'BEGIN')
-    call extend(lines, s:RenderStatements(a:module.body, a:width, 2, 1))
+    call add(lines, 'BEGIN')
+    call extend(lines, s:RenderStatements(a:module.body, a:width, 1, 1))
   endif
   call add(lines, 'END ' . a:module.end_name.text . '.')
   return lines

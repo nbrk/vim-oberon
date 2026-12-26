@@ -59,8 +59,9 @@ COMMANDS
   default; add a BufWritePre autocmd to opt in. Indentation uses TAB
   characters. Consecutive CONST, TYPE, and VAR declarations and consecutive
   record fields are aligned with TABs at ':' and '='. Top-level module
-  entities (IMPORT, EXPORT, declarations, procedures, and the module body) are
-  indented by one TAB; MODULE and the closing END stay in column one.
+  entities (IMPORT, EXPORT, declarations, procedures) are indented by one TAB;
+  MODULE, the module's BEGIN, and the closing END stay in column one, while
+  statements in the module body are indented by one TAB.
   Redundant parentheses are removed, as are optional trailing semicolons from
   statements and record fields.
 

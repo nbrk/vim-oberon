@@ -873,8 +873,9 @@ function! TestFormat() abort
   call s:Check(index(result.lines, "\t\tIF a = 0 THEN") >= 0, 'formatter if indentation')
   call s:Check(index(result.lines, "\t\t\tRETURN b") >= 0, 'formatter block body indentation')
   call s:Check(index(result.lines, "\t\tEND;") >= 0, 'formatter end indentation')
-  call s:Check(index(result.lines, "\t\tvalue := Add(1, 2)") >= 0, 'formatter assignment spacing')
-  call s:Check(index(result.lines, "\tBEGIN") >= 0, 'formatter indents module body')
+  call s:Check(index(result.lines, "\tvalue := Add(1, 2)") >= 0, 'formatter assignment spacing')
+  call s:Equal(result.lines[-3], 'BEGIN', 'formatter keeps module BEGIN at column one')
+  call s:Equal(result.lines[-2], "\tvalue := Add(1, 2)", 'formatter indents module body')
   call s:Equal(oberon#format#Lines(result.lines).lines, result.lines,
         \ 'formatter output is idempotent')
 
@@ -884,7 +885,7 @@ function! TestFormat() abort
         \ 'BEGIN a := (-1) + (+2) - 3',
         \ 'END Signed.'])
   call s:Check(signed.ok, 'formatter accepts signed expressions')
-  call s:Check(index(signed.lines, "\t\ta := -1 + (+2) - 3") >= 0,
+  call s:Check(index(signed.lines, "\ta := -1 + (+2) - 3") >= 0,
         \ 'formatter removes redundant parens around signed operand')
 
   let expressions = oberon#format#Lines([
@@ -908,33 +909,33 @@ function! TestFormat() abort
         \ '  b := -(-a);',
         \ 'END Expressions.'])
   call s:Check(expressions.ok, 'formatter accepts parenthesized expressions')
-  call s:Check(index(expressions.lines, "\t\ta := 1;") >= 0,
+  call s:Check(index(expressions.lines, "\ta := 1;") >= 0,
         \ 'formatter removes parens around atoms')
-  call s:Check(index(expressions.lines, "\t\tb := a + b;") >= 0,
+  call s:Check(index(expressions.lines, "\tb := a + b;") >= 0,
         \ 'formatter removes nested and whole-expression parens')
-  call s:Check(index(expressions.lines, "\t\tc := (a + b) * c;") >= 0,
+  call s:Check(index(expressions.lines, "\tc := (a + b) * c;") >= 0,
         \ 'formatter keeps parens needed by multiplication')
-  call s:Check(index(expressions.lines, "\t\ta := a * b * c;") >= 0,
+  call s:Check(index(expressions.lines, "\ta := a * b * c;") >= 0,
         \ 'formatter removes left-associative parens')
-  call s:Check(index(expressions.lines, "\t\tb := a * (b * c);") >= 0,
+  call s:Check(index(expressions.lines, "\tb := a * (b * c);") >= 0,
         \ 'formatter keeps right-associative multiplication parens')
-  call s:Check(index(expressions.lines, "\t\tc := a - (b - c);") >= 0,
+  call s:Check(index(expressions.lines, "\tc := a - (b - c);") >= 0,
         \ 'formatter keeps right-hand additive parens')
-  call s:Check(index(expressions.lines, "\t\ta := a - b - c;") >= 0,
+  call s:Check(index(expressions.lines, "\ta := a - b - c;") >= 0,
         \ 'formatter removes left-associative additive parens')
-  call s:Check(index(expressions.lines, "\t\tb := a + (b + c);") >= 0,
+  call s:Check(index(expressions.lines, "\tb := a + (b + c);") >= 0,
         \ 'formatter keeps non-trivial right-hand additive parens')
-  call s:Check(index(expressions.lines, "\t\tc := a + b * c;") >= 0,
+  call s:Check(index(expressions.lines, "\tc := a + b * c;") >= 0,
         \ 'formatter removes parens around lower-precedence terms')
-  call s:Check(index(expressions.lines, "\t\ta := a = b;") >= 0,
+  call s:Check(index(expressions.lines, "\ta := a = b;") >= 0,
         \ 'formatter removes parens around relations')
-  call s:Check(index(expressions.lines, "\t\tIF a = b THEN") >= 0,
+  call s:Check(index(expressions.lines, "\tIF a = b THEN") >= 0,
         \ 'formatter removes condition parens')
-  call s:Check(index(expressions.lines, "\t\tIF a = b THEN") >= 0,
+  call s:Check(index(expressions.lines, "\tIF a = b THEN") >= 0,
         \ 'formatter removes parens around relation operands')
-  call s:Check(index(expressions.lines, "\t\tb := (-a) * b;") >= 0,
+  call s:Check(index(expressions.lines, "\tb := (-a) * b;") >= 0,
         \ 'formatter keeps parens around unary operand of multiplication')
-  call s:Check(index(expressions.lines, "\t\tc := ~(a = b);") >= 0,
+  call s:Check(index(expressions.lines, "\tc := ~(a = b);") >= 0,
         \ 'formatter keeps parens inside unary expression')
 
   let semicolons = oberon#format#Lines([
@@ -955,11 +956,11 @@ function! TestFormat() abort
   call s:Check(semicolons.ok, 'formatter accepts trailing semicolons')
   call s:Check(index(semicolons.lines, "\t\t\tb\t: INTEGER") >= 0,
         \ 'formatter drops trailing record field semicolon')
-  call s:Check(index(semicolons.lines, "\t\t\tx := 2") >= 0,
+  call s:Check(index(semicolons.lines, "\t\tx := 2") >= 0,
         \ 'formatter drops trailing nested statement semicolon')
-  call s:Check(index(semicolons.lines, "\t\tEND;") >= 0,
+  call s:Check(index(semicolons.lines, "\tEND;") >= 0,
         \ 'formatter keeps statement separator after nested block')
-  call s:Check(index(semicolons.lines, "\t\tx := 3") >= 0,
+  call s:Check(index(semicolons.lines, "\tx := 3") >= 0,
         \ 'formatter drops trailing module statement semicolon')
 
   let invalid = oberon#format#Lines(['MODULE Broken;', 'BEGIN'])
@@ -1032,8 +1033,8 @@ function! TestFormat() abort
         \ "\t\tlocal := 1",
         \ "\tEND P;",
         \ '',
-        \ "\tBEGIN",
-        \ "\t\tv := 1",
+        \ 'BEGIN',
+        \ "\tv := 1",
         \ 'END Spacing.'], 'formatter keeps user blank lines')
 
   let compact = oberon#format#Lines([
@@ -1062,8 +1063,8 @@ function! TestFormat() abort
         \ "\tBEGIN",
         \ "\t\tlocal := 1",
         \ "\tEND P;",
-        \ "\tBEGIN",
-        \ "\t\tv := 1",
+        \ 'BEGIN',
+        \ "\tv := 1",
         \ 'END Compact.'], 'formatter does not add blank lines around sections')
 
   let shorthand = oberon#format#Lines([
@@ -1103,7 +1104,7 @@ function! TestFormat() abort
         \ "\t\tx\t: INTEGER;",
         \ "\t\tfoobar\t: REAL;",
         \ "\t\tz\t: CHAR;",
-        \ "\tBEGIN",
+        \ 'BEGIN',
         \ 'END Aligned.'], 'formatter aligns consecutive declarations with tabs')
   call s:Equal(oberon#format#Lines(aligned.lines).lines, aligned.lines,
         \ 'aligned declarations are idempotent')
@@ -1135,7 +1136,7 @@ function! TestFormat() abort
         \ "\t\t\tx\t: INTEGER;",
         \ "\t\t\tfoobar\t: REAL",
         \ "\t\tEND;",
-        \ "\tBEGIN",
+        \ 'BEGIN',
         \ 'END RecordAligned.'], 'formatter aligns consecutive record fields with tabs')
 
   let preserved = oberon#format#Lines([
@@ -1159,9 +1160,9 @@ function! TestFormat() abort
         \ "\t(* own line *)",
         \ "\t\tA\t= 1; (* inline *)",
         \ '',
-        \ "\tBEGIN",
+        \ 'BEGIN',
         \ "\t(* inside body *)",
-        \ "\t\tA := 1 (* tail *)",
+        \ "\tA := 1 (* tail *)",
         \ 'END Comments.'], 'formatter leaves comments untouched')
 
   enew!
