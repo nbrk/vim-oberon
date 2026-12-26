@@ -58,7 +58,9 @@ COMMANDS
   and the error position is reported. Formatting is not enabled on save by
   default; add a BufWritePre autocmd to opt in. Indentation uses TAB
   characters. Consecutive CONST, TYPE, and VAR declarations and consecutive
-  record fields are aligned with TABs at ':' and '='.
+  record fields are aligned with TABs at ':' and '='. Top-level module
+  entities (IMPORT, EXPORT, declarations, procedures, and the module body) are
+  indented by one TAB; MODULE and the closing END stay in column one.
 
 :OberonRefresh
   Clear the metadata cache and refresh the module tree.

@@ -866,13 +866,15 @@ function! TestFormat() abort
         \ 'END Demo.'])
   call s:Check(result.ok, 'formatter accepts valid module')
   call s:Equal(result.lines[0], 'MODULE Demo;', 'formatter module header')
-  call s:Check(index(result.lines, "\tA\t= 1;") >= 0, 'formatter normalizes const spacing')
-  call s:Check(index(result.lines, "\tB*\t= 2;") >= 0, 'formatter preserves export marks')
-  call s:Check(index(result.lines, "\t\tx\t: INTEGER;") >= 0, 'formatter record fields')
-  call s:Check(index(result.lines, "\tIF a = 0 THEN") >= 0, 'formatter if indentation')
-  call s:Check(index(result.lines, "\t\tRETURN b") >= 0, 'formatter block body indentation')
-  call s:Check(index(result.lines, "\tEND;") >= 0, 'formatter end indentation')
-  call s:Check(index(result.lines, "\tvalue := Add(1, 2)") >= 0, 'formatter assignment spacing')
+  call s:Check(index(result.lines, "\tCONST") >= 0, 'formatter indents root entities')
+  call s:Check(index(result.lines, "\t\tA\t= 1;") >= 0, 'formatter normalizes const spacing')
+  call s:Check(index(result.lines, "\t\tB*\t= 2;") >= 0, 'formatter preserves export marks')
+  call s:Check(index(result.lines, "\t\t\tx\t: INTEGER;") >= 0, 'formatter record fields')
+  call s:Check(index(result.lines, "\t\tIF a = 0 THEN") >= 0, 'formatter if indentation')
+  call s:Check(index(result.lines, "\t\t\tRETURN b") >= 0, 'formatter block body indentation')
+  call s:Check(index(result.lines, "\t\tEND;") >= 0, 'formatter end indentation')
+  call s:Check(index(result.lines, "\t\tvalue := Add(1, 2)") >= 0, 'formatter assignment spacing')
+  call s:Check(index(result.lines, "\tBEGIN") >= 0, 'formatter indents module body')
   call s:Equal(oberon#format#Lines(result.lines).lines, result.lines,
         \ 'formatter output is idempotent')
 
@@ -882,7 +884,7 @@ function! TestFormat() abort
         \ 'BEGIN a := (-1) + (+2) - 3',
         \ 'END Signed.'])
   call s:Check(signed.ok, 'formatter accepts signed expressions')
-  call s:Check(index(signed.lines, "\ta := (-1) + (+2) - 3") >= 0,
+  call s:Check(index(signed.lines, "\t\ta := (-1) + (+2) - 3") >= 0,
         \ 'formatter keeps sign attached to operand')
 
   let invalid = oberon#format#Lines(['MODULE Broken;', 'BEGIN'])
@@ -911,7 +913,7 @@ function! TestFormat() abort
         \ 'IMPORT A, B, C := LongModule;',
         \ 'BEGIN END Imports.'], 80)
   call s:Check(imports.ok, 'formatter accepts import list')
-  call s:Equal(index(imports.lines, 'IMPORT A, B, C := LongModule;'), 1,
+  call s:Equal(index(imports.lines, "\tIMPORT A, B, C := LongModule;"), 1,
         \ 'formatter keeps import clause on one line')
 
   let spacing = oberon#format#Lines([
@@ -938,25 +940,25 @@ function! TestFormat() abort
   call s:Equal(spacing.lines, [
         \ 'MODULE Spacing;',
         \ '',
-        \ 'CONST',
-        \ "\tA\t= 1;",
+        \ "\tCONST",
+        \ "\t\tA\t= 1;",
         \ '',
-        \ 'TYPE',
-        \ "\tT\t= INTEGER;",
+        \ "\tTYPE",
+        \ "\t\tT\t= INTEGER;",
         \ '',
-        \ 'VAR',
-        \ "\tv\t: INTEGER;",
-        \ '',
-        \ 'PROCEDURE P;',
         \ "\tVAR",
-        \ "\t\tlocal\t: INTEGER;",
+        \ "\t\tv\t: INTEGER;",
         \ '',
-        \ 'BEGIN',
-        \ "\tlocal := 1",
-        \ 'END P;',
+        \ "\tPROCEDURE P;",
+        \ "\t\tVAR",
+        \ "\t\t\tlocal\t: INTEGER;",
         \ '',
-        \ 'BEGIN',
-        \ "\tv := 1",
+        \ "\tBEGIN",
+        \ "\t\tlocal := 1",
+        \ "\tEND P;",
+        \ '',
+        \ "\tBEGIN",
+        \ "\t\tv := 1",
         \ 'END Spacing.'], 'formatter keeps user blank lines')
 
   let compact = oberon#format#Lines([
@@ -973,20 +975,20 @@ function! TestFormat() abort
   call s:Check(compact.ok, 'formatter accepts compact module')
   call s:Equal(compact.lines, [
         \ 'MODULE Compact;',
-        \ 'CONST',
-        \ "\tA\t= 1;",
-        \ 'TYPE',
-        \ "\tT\t= INTEGER;",
-        \ 'VAR',
-        \ "\tv\t: INTEGER;",
-        \ 'PROCEDURE P;',
+        \ "\tCONST",
+        \ "\t\tA\t= 1;",
+        \ "\tTYPE",
+        \ "\t\tT\t= INTEGER;",
         \ "\tVAR",
-        \ "\t\tlocal\t: INTEGER;",
-        \ 'BEGIN',
-        \ "\tlocal := 1",
-        \ 'END P;',
-        \ 'BEGIN',
-        \ "\tv := 1",
+        \ "\t\tv\t: INTEGER;",
+        \ "\tPROCEDURE P;",
+        \ "\t\tVAR",
+        \ "\t\t\tlocal\t: INTEGER;",
+        \ "\tBEGIN",
+        \ "\t\tlocal := 1",
+        \ "\tEND P;",
+        \ "\tBEGIN",
+        \ "\t\tv := 1",
         \ 'END Compact.'], 'formatter does not add blank lines around sections')
 
   let shorthand = oberon#format#Lines([
@@ -997,7 +999,7 @@ function! TestFormat() abort
         \ 'END IsRider;',
         \ 'BEGIN END Shorthand.'])
   call s:Check(shorthand.ok, 'formatter accepts procedure without BEGIN')
-  call s:Check(index(shorthand.lines, 'RETURN r IS Files.Rider') >= 0,
+  call s:Check(index(shorthand.lines, "\tRETURN r IS Files.Rider") >= 0,
         \ 'formatter renders return clause without BEGIN')
 
   let aligned = oberon#format#Lines([
@@ -1016,17 +1018,17 @@ function! TestFormat() abort
   call s:Check(aligned.ok, 'formatter accepts aligned declarations')
   call s:Equal(aligned.lines, [
         \ 'MODULE Aligned;',
-        \ 'CONST',
-        \ "\tA\t\t= 1;",
-        \ "\tLongConstant\t= 2;",
-        \ 'TYPE',
-        \ "\tT\t\t= INTEGER;",
-        \ "\tLongerType\t= REAL;",
-        \ 'VAR',
-        \ "\tx\t: INTEGER;",
-        \ "\tfoobar\t: REAL;",
-        \ "\tz\t: CHAR;",
-        \ 'BEGIN',
+        \ "\tCONST",
+        \ "\t\tA\t\t= 1;",
+        \ "\t\tLongConstant\t= 2;",
+        \ "\tTYPE",
+        \ "\t\tT\t\t= INTEGER;",
+        \ "\t\tLongerType\t= REAL;",
+        \ "\tVAR",
+        \ "\t\tx\t: INTEGER;",
+        \ "\t\tfoobar\t: REAL;",
+        \ "\t\tz\t: CHAR;",
+        \ "\tBEGIN",
         \ 'END Aligned.'], 'formatter aligns consecutive declarations with tabs')
   call s:Equal(oberon#format#Lines(aligned.lines).lines, aligned.lines,
         \ 'aligned declarations are idempotent')
@@ -1039,7 +1041,7 @@ function! TestFormat() abort
         \ '  foobar: REAL;',
         \ 'BEGIN END Separate.'])
   call s:Check(separate.ok, 'formatter accepts separated declarations')
-  call s:Equal(separate.lines[2:4], ["\tx\t: INTEGER;", '', "\tfoobar\t: REAL;"],
+  call s:Equal(separate.lines[2:4], ["\t\tx\t: INTEGER;", '', "\t\tfoobar\t: REAL;"],
         \ 'formatter aligns only consecutive declarations')
 
   let record_aligned = oberon#format#Lines([
@@ -1053,12 +1055,12 @@ function! TestFormat() abort
   call s:Check(record_aligned.ok, 'formatter accepts aligned record fields')
   call s:Equal(record_aligned.lines, [
         \ 'MODULE RecordAligned;',
-        \ 'TYPE',
-        \ "\tR\t= RECORD",
-        \ "\t\tx\t: INTEGER;",
-        \ "\t\tfoobar\t: REAL",
-        \ "\tEND;",
-        \ 'BEGIN',
+        \ "\tTYPE",
+        \ "\t\tR\t= RECORD",
+        \ "\t\t\tx\t: INTEGER;",
+        \ "\t\t\tfoobar\t: REAL",
+        \ "\t\tEND;",
+        \ "\tBEGIN",
         \ 'END RecordAligned.'], 'formatter aligns consecutive record fields with tabs')
 
   let preserved = oberon#format#Lines([
@@ -1078,13 +1080,13 @@ function! TestFormat() abort
         \ '(* header *)',
         \ 'MODULE Comments;',
         \ '',
-        \ 'CONST',
+        \ "\tCONST",
         \ "\t(* own line *)",
-        \ "\tA\t= 1; (* inline *)",
+        \ "\t\tA\t= 1; (* inline *)",
         \ '',
-        \ 'BEGIN',
+        \ "\tBEGIN",
         \ "\t(* inside body *)",
-        \ "\tA := 1; (* tail *)",
+        \ "\t\tA := 1; (* tail *)",
         \ 'END Comments.'], 'formatter leaves comments untouched')
 
   enew!
@@ -1093,7 +1095,7 @@ function! TestFormat() abort
   let view_before = winsaveview()
   let buffer_result = oberon#format#Buffer(bufnr('%'))
   call s:Check(buffer_result.ok, 'formatter formats current buffer')
-  call s:Check(index(getline(1, '$'), "\tx\t: INTEGER;") >= 0, 'formatter changes buffer text')
+  call s:Check(index(getline(1, '$'), "\t\tx\t: INTEGER;") >= 0, 'formatter changes buffer text')
   call s:Check(winsaveview().lnum == view_before.lnum,
         \ 'formatter preserves cursor line')
   call oberon#format#Buffer(bufnr('%'))

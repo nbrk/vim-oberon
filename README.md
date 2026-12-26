@@ -106,7 +106,9 @@ augroup END
 parsed, the buffer is left unchanged, the error position is reported, and the
 save still completes. The formatter indents with TAB characters and aligns
 consecutive `CONST`, `TYPE`, and `VAR` declarations, as well as consecutive
-record fields, with TABs at `:` and `=`.
+record fields, with TABs at `:` and `=`. Top-level module entities (`IMPORT`,
+`EXPORT`, declarations, procedures, and the module body) are indented by one
+TAB; `MODULE` and the closing `END` stay in column one.
 
 ## Module Discovery
 

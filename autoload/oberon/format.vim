@@ -1942,19 +1942,19 @@ function! s:RenderModule(module, width) abort
   let lines = ['MODULE ' . a:module.name.text . ';']
 
   if !empty(a:module.imports)
-    call extend(lines, s:RenderImport(a:module.imports, a:width, 0, 1))
+    call extend(lines, s:RenderImport(a:module.imports, a:width, 1, 1))
   endif
   if has_key(a:module, 'exports')
-    call add(lines, 'EXPORT ' . join(map(copy(a:module.exports.names.items), 'v:val.text'), ', ') . ';')
+    call add(lines, s:Indent(1) . 'EXPORT ' . join(map(copy(a:module.exports.names.items), 'v:val.text'), ', ') . ';')
   endif
 
   for section in a:module.sections
-    call extend(lines, s:RenderSection(section, a:width, 0, 1))
+    call extend(lines, s:RenderSection(section, a:width, 1, 1))
   endfor
 
   if !empty(a:module.begin_tok)
-    call add(lines, 'BEGIN')
-    call extend(lines, s:RenderStatements(a:module.body, a:width, 1, 1))
+    call add(lines, s:Indent(1) . 'BEGIN')
+    call extend(lines, s:RenderStatements(a:module.body, a:width, 2, 1))
   endif
   call add(lines, 'END ' . a:module.end_name.text . '.')
   return lines
