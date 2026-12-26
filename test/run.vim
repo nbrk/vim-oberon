@@ -167,6 +167,45 @@ function! TestGraphDirectVerticalEdges() abort
   endtry
 endfunction
 
+function! TestGraphIncomingPorts() abort
+  call s:ResetGraphFixture()
+  let temp = tempname()
+  call mkdir(temp, 'p')
+  call writefile(['MODULE Test; IMPORT LibArg, LibArgErr, LibFile, LibFileErr; BEGIN END Test.'], temp . '/Test.obn')
+  call writefile(['MODULE LibArg; IMPORT LibArgErr; BEGIN END LibArg.'], temp . '/LibArg.obn')
+  call writefile(['MODULE LibArgErr; BEGIN END LibArgErr.'], temp . '/LibArgErr.obn')
+  call writefile(['MODULE LibFile; BEGIN END LibFile.'], temp . '/LibFile.obn')
+  call writefile(['MODULE LibFileErr; BEGIN END LibFileErr.'], temp . '/LibFileErr.obn')
+
+  let previous = getcwd()
+  let previous_ascii = g:oberon_graph_ascii
+  try
+    execute 'cd ' . fnameescape(temp)
+    call s:OpenFirstGraphPage()
+    let lines = getline(1, '$')
+    let text = join(lines, "\n")
+    call s:Check(text =~# '│ LibArg │─*───>│ LibArgErr  │',
+          \ 'incoming port test keeps direct arrow separate')
+    call s:Check(text =~# '┌───>└────────────┘',
+          \ 'incoming port test routes long edge into separate port')
+    call s:Check(text !~# '│ LibArg │─┬───>│ LibArgErr  │',
+          \ 'incoming port test avoids merging long edge into direct arrow')
+    call s:Check(text =~# '└───────────────┤',
+          \ 'incoming port test keeps long-edge trunk below direct arrow')
+
+    let g:oberon_graph_ascii = 1
+    call oberon#graph#Refresh()
+    let ascii = join(getline(1, '$'), "\n")
+    call s:Check(ascii =~# '| LibArg |-*--->| LibArgErr  |',
+          \ 'incoming port test keeps ascii direct arrow separate')
+    call s:Check(ascii !~# '─\|│\|┌\|┐\|└\|┘',
+          \ 'incoming port test ascii mode uses ascii glyphs')
+  finally
+    let g:oberon_graph_ascii = previous_ascii
+    execute 'cd ' . fnameescape(previous)
+  endtry
+endfunction
+
 function! s:Equal(actual, expected, message) abort
   call s:Check(a:actual ==# a:expected,
         \ a:message . ' (expected ' . string(a:expected) . ', got ' . string(a:actual) . ')')
@@ -1078,6 +1117,7 @@ call TestGraph()
 call TestGraphLongEdges()
 call TestGraphSharedTrunks()
 call TestGraphDirectVerticalEdges()
+call TestGraphIncomingPorts()
 call TestToggles()
 call TestCommentToggle()
 call TestArchitectValidation()
