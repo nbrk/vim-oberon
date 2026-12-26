@@ -1455,12 +1455,10 @@ function! s:RenderExpression(node, width, indent, depth) abort
     endfor
     return text
   elseif kind ==# 'additive'
-    let parts = []
+    let text = s:RenderExpression(a:node.terms[0], a:width, a:indent, a:depth)
     if !empty(a:node.sign)
-      call add(parts, a:node.sign.text)
+      let text = a:node.sign.text . text
     endif
-    call add(parts, s:RenderExpression(a:node.terms[0], a:width, a:indent, a:depth))
-    let text = join(parts, ' ')
     for index in range(len(a:node.operators))
       let op = a:node.operators[index].text
       let right = s:RenderExpression(a:node.terms[index + 1], a:width, a:indent, a:depth)

@@ -876,6 +876,15 @@ function! TestFormat() abort
   call s:Equal(oberon#format#Lines(result.lines).lines, result.lines,
         \ 'formatter output is idempotent')
 
+  let signed = oberon#format#Lines([
+        \ 'MODULE Signed;',
+        \ 'VAR a: INTEGER;',
+        \ 'BEGIN a := (-1) + (+2) - 3',
+        \ 'END Signed.'])
+  call s:Check(signed.ok, 'formatter accepts signed expressions')
+  call s:Check(index(signed.lines, "\ta := (-1) + (+2) - 3") >= 0,
+        \ 'formatter keeps sign attached to operand')
+
   let invalid = oberon#format#Lines(['MODULE Broken;', 'BEGIN'])
   call s:Check(!invalid.ok, 'formatter rejects incomplete module')
   call s:Check(has_key(invalid.error, 'line'), 'formatter error has line')
