@@ -1408,69 +1408,102 @@ function! s:RenderDesignator(node, width, indent, depth) abort
   return text
 endfunction
 
-function! s:RenderExpression(node, width, indent, depth) abort
+function! s:UnwrapParens(node) abort
+  let node = a:node
+  while !empty(node) && get(node, 'kind', '') ==# 'paren'
+    let node = node.expr
+  endwhile
+  return node
+endfunction
+
+function! s:ExpressionNeedsParens(node, context) abort
+  let kind = get(a:node, 'kind', '')
+  if a:context ==# 'root'
+    return 0
+  elseif a:context ==# 'relation'
+    return kind ==# 'relation'
+  elseif a:context ==# 'add_first' || a:context ==# 'add_first_signed'
+    return kind ==# 'relation' ||
+          \ (a:context ==# 'add_first_signed' && kind ==# 'additive')
+  elseif a:context ==# 'add_rest'
+    return kind ==# 'relation' || kind ==# 'additive'
+  elseif a:context ==# 'mul_left'
+    return kind ==# 'relation' || kind ==# 'additive'
+  elseif a:context ==# 'mul_right'
+    return kind ==# 'relation' || kind ==# 'additive' || kind ==# 'binary'
+  elseif a:context ==# 'unary'
+    return kind ==# 'relation' || kind ==# 'additive' || kind ==# 'binary'
+  endif
+  return 0
+endfunction
+
+function! s:RenderExpression(node, width, indent, depth, ...) abort
   if empty(a:node)
     return ''
   endif
-  let kind = a:node.kind
+  let context = a:0 ? a:1 : 'root'
+  let node = s:UnwrapParens(a:node)
+  if empty(node)
+    return ''
+  endif
+  let kind = node.kind
+  let text = ''
   if kind ==# 'atom'
-    return a:node.token.text
+    let text = node.token.text
   elseif kind ==# 'qualident'
-    return s:RenderQualident(a:node, a:width, a:indent, a:depth)
+    let text = s:RenderQualident(node, a:width, a:indent, a:depth)
   elseif kind ==# 'designator'
-    return s:RenderDesignator(a:node, a:width, a:indent, a:depth)
+    let text = s:RenderDesignator(node, a:width, a:indent, a:depth)
   elseif kind ==# 'unary'
-    let operand = s:RenderExpression(a:node.expr, a:width, a:indent, a:depth)
-    if a:node.op.text ==# 'NOT'
-      return 'NOT ' . operand
+    let operand = s:RenderExpression(node.expr, a:width, a:indent, a:depth, 'unary')
+    if node.op.text ==# 'NOT'
+      let text = 'NOT ' . operand
+    else
+      let text = node.op.text . operand
     endif
-    return a:node.op.text . operand
-  elseif kind ==# 'paren'
-    return '(' . s:RenderExpression(a:node.expr, a:width, a:indent, a:depth) . ')'
   elseif kind ==# 'set'
     let parts = []
-    for element in a:node.elements
-      call add(parts, s:RenderExpression(element, a:width, a:indent, a:depth))
+    for element in node.elements
+      call add(parts, s:RenderExpression(element, a:width, a:indent, a:depth, 'root'))
     endfor
-    return '{' . join(parts, ', ') . '}'
+    let text = '{' . join(parts, ', ') . '}'
   elseif kind ==# 'set_of'
     let parts = []
-    for element in a:node.elements
-      call add(parts, s:RenderExpression(element, a:width, a:indent, a:depth))
+    for element in node.elements
+      call add(parts, s:RenderExpression(element, a:width, a:indent, a:depth, 'root'))
     endfor
-    return s:RenderDesignator(a:node.designator, a:width, a:indent, a:depth) .
+    let text = s:RenderDesignator(node.designator, a:width, a:indent, a:depth) .
           \ '{' . join(parts, ', ') . '}'
-  elseif kind ==# 'range'
-    return s:RenderExpression(a:node.first, a:width, a:indent, a:depth) . '..' .
-          \ s:RenderExpression(a:node.last, a:width, a:indent, a:depth)
-  elseif kind ==# 'case_range'
-    return s:RenderExpression(a:node.first, a:width, a:indent, a:depth) . '..' .
-          \ s:RenderExpression(a:node.last, a:width, a:indent, a:depth)
+  elseif kind ==# 'range' || kind ==# 'case_range'
+    let text = s:RenderExpression(node.first, a:width, a:indent, a:depth, 'root') . '..' .
+          \ s:RenderExpression(node.last, a:width, a:indent, a:depth, 'root')
   elseif kind ==# 'binary'
-    let text = s:RenderExpression(a:node.factors[0], a:width, a:indent, a:depth)
-    for index in range(len(a:node.operators))
-      let op = a:node.operators[index].text
-      let right = s:RenderExpression(a:node.factors[index + 1], a:width, a:indent, a:depth)
+    let text = s:RenderExpression(node.factors[0], a:width, a:indent, a:depth, 'mul_left')
+    for index in range(len(node.operators))
+      let op = node.operators[index].text
+      let right = s:RenderExpression(node.factors[index + 1], a:width, a:indent, a:depth, 'mul_right')
       let text .= ' ' . op . ' ' . right
     endfor
-    return text
   elseif kind ==# 'additive'
-    let text = s:RenderExpression(a:node.terms[0], a:width, a:indent, a:depth)
-    if !empty(a:node.sign)
-      let text = a:node.sign.text . text
+    let first_context = empty(node.sign) ? 'add_first' : 'add_first_signed'
+    let text = s:RenderExpression(node.terms[0], a:width, a:indent, a:depth, first_context)
+    if !empty(node.sign)
+      let text = node.sign.text . text
     endif
-    for index in range(len(a:node.operators))
-      let op = a:node.operators[index].text
-      let right = s:RenderExpression(a:node.terms[index + 1], a:width, a:indent, a:depth)
+    for index in range(len(node.operators))
+      let op = node.operators[index].text
+      let right = s:RenderExpression(node.terms[index + 1], a:width, a:indent, a:depth, 'add_rest')
       let text .= ' ' . op . ' ' . right
     endfor
-    return text
   elseif kind ==# 'relation'
-    return s:RenderExpression(a:node.left, a:width, a:indent, a:depth) . ' ' .
-          \ a:node.op.text . ' ' .
-          \ s:RenderExpression(a:node.right, a:width, a:indent, a:depth)
+    let text = s:RenderExpression(node.left, a:width, a:indent, a:depth, 'relation') . ' ' .
+          \ node.op.text . ' ' .
+          \ s:RenderExpression(node.right, a:width, a:indent, a:depth, 'relation')
   endif
-  return ''
+  if s:ExpressionNeedsParens(node, context)
+    return '(' . text . ')'
+  endif
+  return text
 endfunction
 
 function! s:RenderIdentDef(node) abort
@@ -1568,7 +1601,7 @@ function! s:AlignmentTabs(part, indent, target) abort
   return max([1, tabs])
 endfunction
 
-function! s:RenderRecordFieldGroup(fields, width, indent, depth, append_semi, last_group) abort
+function! s:RenderRecordFieldGroup(fields, width, indent, depth, last_group) abort
   let parts = []
   for index in range(len(a:fields))
     let field = a:fields[index]
@@ -1583,8 +1616,7 @@ function! s:RenderRecordFieldGroup(fields, width, indent, depth, append_semi, la
   for index in range(len(parts))
     let part = parts[index]
     let suffix = ''
-    if a:append_semi && (!a:last_group || part.index < len(a:fields) - 1 ||
-          \ has_key(part.field, 'semi'))
+    if !a:last_group || part.index < len(a:fields) - 1
       let suffix = ';'
     endif
     let tabs = s:AlignmentTabs(part, a:indent, target)
@@ -1604,8 +1636,9 @@ function! s:RenderRecord(node, width, indent, depth) abort
     let groups = s:DeclarationGroups(a:node.fields)
     for group_index in range(len(groups))
       let group = groups[group_index]
+      let last_group = empty(a:node.variant) && group_index == len(groups) - 1
       call extend(lines, s:RenderRecordFieldGroup(group, a:width,
-            \ a:indent + 1, a:depth + 1, 1, group_index == len(groups) - 1))
+            \ a:indent + 1, a:depth + 1, last_group))
     endfor
   endif
   if !empty(a:node.variant)
@@ -1629,7 +1662,7 @@ function! s:RenderRecord(node, width, indent, depth) abort
         for group_index in range(len(groups))
           let group = groups[group_index]
           call extend(lines, s:RenderRecordFieldGroup(group, a:width,
-                \ a:indent + 3, a:depth + 1, 1, group_index == len(groups) - 1))
+                \ a:indent + 3, a:depth + 1, group_index == len(groups) - 1))
         endfor
       endif
     endfor
@@ -1640,7 +1673,7 @@ function! s:RenderRecord(node, width, indent, depth) abort
         for group_index in range(len(groups))
           let group = groups[group_index]
           call extend(lines, s:RenderRecordFieldGroup(group, a:width,
-                \ a:indent + 3, a:depth + 1, 1, group_index == len(groups) - 1))
+                \ a:indent + 3, a:depth + 1, group_index == len(groups) - 1))
         endfor
       endif
     endif
@@ -1815,8 +1848,7 @@ function! s:RenderStatements(statements, width, indent, depth) abort
   for index in range(len(a:statements))
     let statement = a:statements[index]
     let statement_lines = s:RenderStatement(statement, a:width, a:indent, a:depth)
-    if !empty(statement_lines) &&
-          \ (index < len(a:statements) - 1 || has_key(statement, 'semi'))
+    if !empty(statement_lines) && index < len(a:statements) - 1
       let statement_lines[-1] .= ';'
     endif
     call extend(lines, statement_lines)

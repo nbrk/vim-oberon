@@ -884,8 +884,83 @@ function! TestFormat() abort
         \ 'BEGIN a := (-1) + (+2) - 3',
         \ 'END Signed.'])
   call s:Check(signed.ok, 'formatter accepts signed expressions')
-  call s:Check(index(signed.lines, "\t\ta := (-1) + (+2) - 3") >= 0,
-        \ 'formatter keeps sign attached to operand')
+  call s:Check(index(signed.lines, "\t\ta := -1 + (+2) - 3") >= 0,
+        \ 'formatter removes redundant parens around signed operand')
+
+  let expressions = oberon#format#Lines([
+        \ 'MODULE Expressions;',
+        \ 'VAR a, b, c: INTEGER;',
+        \ 'BEGIN',
+        \ '  a := (1);',
+        \ '  b := ((a + b));',
+        \ '  c := (a + b) * c;',
+        \ '  a := (a * b) * c;',
+        \ '  b := a * (b * c);',
+        \ '  c := a - (b - c);',
+        \ '  a := (a - b) - c;',
+        \ '  b := a + (b + c);',
+        \ '  c := a + (b * c);',
+        \ '  a := (a = b);',
+        \ '  IF (a = b) THEN a := 1 END;',
+        \ '  IF (a) = (b) THEN a := 1 END;',
+        \ '  b := (-a) * b;',
+        \ '  c := ~(a = b);',
+        \ '  b := -(-a);',
+        \ 'END Expressions.'])
+  call s:Check(expressions.ok, 'formatter accepts parenthesized expressions')
+  call s:Check(index(expressions.lines, "\t\ta := 1;") >= 0,
+        \ 'formatter removes parens around atoms')
+  call s:Check(index(expressions.lines, "\t\tb := a + b;") >= 0,
+        \ 'formatter removes nested and whole-expression parens')
+  call s:Check(index(expressions.lines, "\t\tc := (a + b) * c;") >= 0,
+        \ 'formatter keeps parens needed by multiplication')
+  call s:Check(index(expressions.lines, "\t\ta := a * b * c;") >= 0,
+        \ 'formatter removes left-associative parens')
+  call s:Check(index(expressions.lines, "\t\tb := a * (b * c);") >= 0,
+        \ 'formatter keeps right-associative multiplication parens')
+  call s:Check(index(expressions.lines, "\t\tc := a - (b - c);") >= 0,
+        \ 'formatter keeps right-hand additive parens')
+  call s:Check(index(expressions.lines, "\t\ta := a - b - c;") >= 0,
+        \ 'formatter removes left-associative additive parens')
+  call s:Check(index(expressions.lines, "\t\tb := a + (b + c);") >= 0,
+        \ 'formatter keeps non-trivial right-hand additive parens')
+  call s:Check(index(expressions.lines, "\t\tc := a + b * c;") >= 0,
+        \ 'formatter removes parens around lower-precedence terms')
+  call s:Check(index(expressions.lines, "\t\ta := a = b;") >= 0,
+        \ 'formatter removes parens around relations')
+  call s:Check(index(expressions.lines, "\t\tIF a = b THEN") >= 0,
+        \ 'formatter removes condition parens')
+  call s:Check(index(expressions.lines, "\t\tIF a = b THEN") >= 0,
+        \ 'formatter removes parens around relation operands')
+  call s:Check(index(expressions.lines, "\t\tb := (-a) * b;") >= 0,
+        \ 'formatter keeps parens around unary operand of multiplication')
+  call s:Check(index(expressions.lines, "\t\tc := ~(a = b);") >= 0,
+        \ 'formatter keeps parens inside unary expression')
+
+  let semicolons = oberon#format#Lines([
+        \ 'MODULE Semicolons;',
+        \ 'TYPE',
+        \ '  R = RECORD',
+        \ '    a: INTEGER;',
+        \ '    b: INTEGER;',
+        \ '  END;',
+        \ 'VAR x: INTEGER;',
+        \ 'BEGIN',
+        \ '  x := 1;',
+        \ '  IF x = 1 THEN',
+        \ '    x := 2;',
+        \ '  END;',
+        \ '  x := 3;',
+        \ 'END Semicolons.'])
+  call s:Check(semicolons.ok, 'formatter accepts trailing semicolons')
+  call s:Check(index(semicolons.lines, "\t\t\tb\t: INTEGER") >= 0,
+        \ 'formatter drops trailing record field semicolon')
+  call s:Check(index(semicolons.lines, "\t\t\tx := 2") >= 0,
+        \ 'formatter drops trailing nested statement semicolon')
+  call s:Check(index(semicolons.lines, "\t\tEND;") >= 0,
+        \ 'formatter keeps statement separator after nested block')
+  call s:Check(index(semicolons.lines, "\t\tx := 3") >= 0,
+        \ 'formatter drops trailing module statement semicolon')
 
   let invalid = oberon#format#Lines(['MODULE Broken;', 'BEGIN'])
   call s:Check(!invalid.ok, 'formatter rejects incomplete module')
@@ -1086,7 +1161,7 @@ function! TestFormat() abort
         \ '',
         \ "\tBEGIN",
         \ "\t(* inside body *)",
-        \ "\t\tA := 1; (* tail *)",
+        \ "\t\tA := 1 (* tail *)",
         \ 'END Comments.'], 'formatter leaves comments untouched')
 
   enew!

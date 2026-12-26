@@ -108,7 +108,9 @@ save still completes. The formatter indents with TAB characters and aligns
 consecutive `CONST`, `TYPE`, and `VAR` declarations, as well as consecutive
 record fields, with TABs at `:` and `=`. Top-level module entities (`IMPORT`,
 `EXPORT`, declarations, procedures, and the module body) are indented by one
-TAB; `MODULE` and the closing `END` stay in column one.
+TAB; `MODULE` and the closing `END` stay in column one. Redundant parentheses
+are removed, as are optional trailing semicolons from statements and record
+fields.
 
 ## Module Discovery
 
