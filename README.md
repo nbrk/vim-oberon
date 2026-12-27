@@ -84,7 +84,8 @@ the new modules contain an `IMPORT` clause for their dependencies. Self-imports
 and import cycles are rejected before the preview is shown.
 
 In the diagram, `Enter` or double-click follows the selected page, level group,
-cycle, portal, or module. `Backspace` returns to the previous diagram page.
+cycle, portal, or module. `Backspace` returns to the previous diagram page, and
+`q` closes the diagram.
 Dependencies are drawn as arrows between module blocks. `OberonGraphHere`
 places the current module in a two-hop neighbourhood. Pages larger than
 `g:oberon_graph_max_blocks` first show level groups; entering a group shows

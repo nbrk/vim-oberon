@@ -45,6 +45,7 @@ function! s:ConfigureBuffer() abort
   nnoremap <buffer> <silent> <CR> :call oberon#graph#Activate()<CR>
   nnoremap <buffer> <silent> <2-LeftMouse> :call oberon#graph#Activate()<CR>
   nnoremap <buffer> <silent> <BS> :call oberon#graph#Back()<CR>
+  nnoremap <buffer> <silent> q :call oberon#graph#Close()<CR>
 endfunction
 
 function! s:ConfigurePreviewBuffer() abort
@@ -58,6 +59,7 @@ function! s:ConfigurePreviewBuffer() abort
   setlocal nofoldenable
   let b:oberon_graph = 1
   let b:oberon_graph_preview = 1
+  nnoremap <buffer> <silent> q :call oberon#graph#Close()<CR>
 endfunction
 
 function! s:EnsureGraphWindow() abort
@@ -1923,6 +1925,29 @@ endfunction
 
 function! oberon#graph#IsOpen() abort
   return s:GraphWindow() != 0
+endfunction
+
+function! oberon#graph#Close() abort
+  if !get(b:, 'oberon_graph', 0)
+    return
+  endif
+  let winid = win_getid()
+  let bufnr = bufnr('%')
+  let source = s:FindSourceWindow(winid)
+  if source != 0
+    call win_gotoid(source)
+  endif
+  let win_number = win_id2win(winid)
+  if win_number > 0
+    if winnr('$') > 1
+      execute win_number . 'close!'
+    else
+      enew
+    endif
+  endif
+  if bufexists(bufnr) && empty(win_findbuf(bufnr))
+    silent! execute 'bwipeout! ' . bufnr
+  endif
 endfunction
 
 function! oberon#graph#Activate() abort
