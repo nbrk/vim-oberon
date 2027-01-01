@@ -3,6 +3,39 @@
 let s:sketch_pattern = '\m^\s*\([A-Za-z][A-Za-z0-9_]*\)\s*\%(-->\|──>\|->\)\s*\([A-Za-z][A-Za-z0-9_]*\)\s*$'
 let s:extensions = ['.obn', '.Mod', '.mod', '.ob2']
 
+function! oberon#architect#ParseLines(lines) abort
+  let sketch = s:ParseSketch(a:lines, 1)
+  if !empty(get(sketch, 'error', ''))
+    return sketch
+  endif
+  let error = s:ValidateGraph(sketch.modules, sketch.edges)
+  if !empty(error)
+    return extend(sketch, {'error': error})
+  endif
+  return sketch
+endfunction
+
+function! oberon#architect#RenderSpec(spec, lines) abort
+  let kept = []
+  for line in a:lines
+    if line =~# '\m^\s*\([A-Za-z][A-Za-z0-9_]*\)\s*\%(-->\|──>\|->\)\s*\([A-Za-z][A-Za-z0-9_]*\)\s*$'
+          \ || line =~# '\m^\s*$' || line =~# '\m^\s*Connections:\s*$'
+      call add(kept, line)
+    endif
+  endfor
+  while !empty(kept) && kept[-1] =~# '^\s*$'
+    call remove(kept, -1)
+  endwhile
+  if index(kept, 'Connections:') < 0
+    call add(kept, '')
+    call add(kept, 'Connections:')
+  endif
+  for edge in a:spec.edges
+    call add(kept, '  ' . edge.source . ' --> ' . edge.target)
+  endfor
+  return kept
+endfunction
+
 function! s:IdentifierError(name, line_number) abort
   if index(oberon#parser#Keywords(), a:name) >= 0
     return 'Oberon architect: line ' . a:line_number . ': "' . a:name . '" is an Oberon keyword'
@@ -207,9 +240,94 @@ endfunction
 
 function! oberon#architect#Confirm() abort
   if exists('g:oberon_test_confirm')
-    return g:oberon_test_confirm
+    let value = g:oberon_test_confirm
+    if type(value) == v:t_string
+      if index(['yes', 'no', 'edit'], value) >= 0
+        return value
+      endif
+    endif
+    return value ? 'yes' : 'no'
   endif
-  return confirm('Implement modules?', "&Yes\n&No", 2) == 1
+  let choice = confirm('Implement modules?', "&Yes\n&No\n&Edit", 1)
+  if choice == 1
+    return 'yes'
+  elseif choice == 3
+    return 'edit'
+  endif
+  return 'no'
+endfunction
+
+function! oberon#architect#PreviewAddConnection() abort
+  call oberon#graph#PreviewAddConnection()
+endfunction
+
+function! oberon#architect#PreviewDeleteConnection() abort
+  call oberon#graph#PreviewDeleteConnection()
+endfunction
+
+function! oberon#architect#ApplyPreview(winid, confirmed) abort
+  let relation = getwinvar(a:winid, 'oberon_preview_model', {})
+  let sourcewin = get(relation, 'sourcewin', win_getid())
+  call oberon#graph#ClosePreview(a:winid)
+  if win_id2win(sourcewin) > 0
+    call win_gotoid(sourcewin)
+  endif
+  if !a:confirmed
+    return
+  endif
+  let lines = getline(1, '$')
+  if !empty(get(relation, 'pre_source', []))
+    let current = getline(1, '$')
+    let range = get(relation, 'range', [0, 0])
+    if range[0] > 0
+      let before = len(relation.pre_source) >= range[0] - 1
+            \ ? relation.pre_source[0 : range[0] - 2] : []
+      let after = range[1] < len(relation.pre_source)
+            \ ? relation.pre_source[range[1] :] : []
+      let current = before + current + after
+    endif
+    let lines = current
+  endif
+  let updated = oberon#architect#ParseLines(lines)
+  if !empty(get(updated, 'error', ''))
+    echo updated.error
+    return
+  endif
+  let result = s:CreateModules(updated.modules, updated.edges)
+  call oberon#setup#Refresh()
+  let message = 'Oberon architect: created ' . len(result.created)
+        \ . ', skipped ' . len(result.skipped)
+        \ . ', failed ' . len(result.failed)
+  if !empty(result.failed)
+    let message .= ' (' . join(result.failed, ', ') . ')'
+  endif
+  echo message
+endfunction
+
+function! oberon#architect#NotifyChange(bufnr) abort
+  let wins = win_findbuf(a:bufnr)
+  let winid = empty(wins) ? 0 : wins[0]
+  call oberon#graph#PreviewChanged(winid)
+endfunction
+
+function! s:RunPreview(sketch, sourcewin, source_buf, range_start, range_end) abort
+  let previewwin = oberon#graph#PreviewArchitecture(
+        \ a:sketch.modules, a:sketch.edges)
+  let relation = {
+        \ 'spec': deepcopy(a:sketch), 'buffer': a:source_buf,
+        \ 'sourcewin': a:sourcewin, 'range': [a:range_start, a:range_end]}
+  let relation.pre_source = getbufline(a:source_buf, 1, '$')
+  call setwinvar(previewwin, 'oberon_preview_model', relation)
+  call win_gotoid(previewwin)
+  redraw
+  let choice = oberon#architect#Confirm()
+  if choice !=# 'edit'
+    call win_gotoid(a:sourcewin)
+    call oberon#graph#ClosePreview(previewwin)
+  elseif win_id2win(a:sourcewin) > 0
+    call win_gotoid(a:sourcewin)
+  endif
+  return choice
 endfunction
 
 function! oberon#architect#Run(line1, line2, range) abort
@@ -227,20 +345,17 @@ function! oberon#architect#Run(line1, line2, range) abort
   endif
 
   let sourcewin = win_getid()
-  let previewwin = oberon#graph#PreviewArchitecture(sketch.modules, sketch.edges)
-  let confirmed = 0
-  try
-    redraw
-    let confirmed = oberon#architect#Confirm()
-  finally
-    call oberon#graph#ClosePreview(previewwin)
-    if win_id2win(sourcewin) > 0
-      call win_gotoid(sourcewin)
-    endif
-  endtry
-  if !confirmed
+  let choice = s:RunPreview(sketch, sourcewin, bufnr('%'),
+        \ a:range ? a:line1 : 0, a:range ? a:line2 : 0)
+  if choice !=# 'yes'
     return
   endif
+  let updated = oberon#architect#ParseLines(getline(1, '$'))
+  if !empty(get(updated, 'error', ''))
+    echo updated.error
+    return
+  endif
+  let sketch = updated
 
   let result = s:CreateModules(sketch.modules, sketch.edges)
   call oberon#setup#Refresh()

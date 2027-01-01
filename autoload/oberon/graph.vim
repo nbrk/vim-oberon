@@ -2,6 +2,7 @@
 
 let s:buffer_name = '[Oberon Graph]'
 let s:max_label_width = 36
+let s:graphviz_cache = {}
 
 function! s:GraphWindow() abort
   for info in getwininfo()
@@ -44,6 +45,8 @@ function! s:ConfigureBuffer() abort
   let b:oberon_graph = 1
   nnoremap <buffer> <silent> <CR> :call oberon#graph#Activate()<CR>
   nnoremap <buffer> <silent> <2-LeftMouse> :call oberon#graph#Activate()<CR>
+  nnoremap <buffer> <silent> a :call oberon#graph#AddConnection()<CR>
+  nnoremap <buffer> <silent> d :call oberon#graph#DeleteConnection()<CR>
   nnoremap <buffer> <silent> <BS> :call oberon#graph#Back()<CR>
   nnoremap <buffer> <silent> q :call oberon#graph#Close()<CR>
 endfunction
@@ -59,6 +62,12 @@ function! s:ConfigurePreviewBuffer() abort
   setlocal nofoldenable
   let b:oberon_graph = 1
   let b:oberon_graph_preview = 1
+  nnoremap <buffer> <silent> <CR> :call oberon#graph#Activate()<CR>
+  nnoremap <buffer> <silent> <2-LeftMouse> :call oberon#graph#Activate()<CR>
+  nnoremap <buffer> <silent> a :call oberon#graph#AddConnection()<CR>
+  nnoremap <buffer> <silent> d :call oberon#graph#DeleteConnection()<CR>
+  nnoremap <buffer> <silent> y :call oberon#graph#ConfirmPreview(1)<CR>
+  nnoremap <buffer> <silent> n :call oberon#graph#ConfirmPreview(0)<CR>
   nnoremap <buffer> <silent> q :call oberon#graph#Close()<CR>
 endfunction
 
@@ -88,11 +97,19 @@ function! s:ClosePreviewWindow(winid) abort
     return
   endif
   let current = win_getid()
+  let timer = getwinvar(a:winid, 'oberon_preview_timer', -1)
+  if timer > 0 && exists('*timer_stop')
+    call timer_stop(timer)
+  endif
   if current == a:winid
     let source = s:FindSourceWindow(a:winid)
     if source != 0
       call win_gotoid(source)
     endif
+  endif
+  let timer = gettabvar(tabpagenr(), 'oberon_preview_timer', -1)
+  if timer > 0 && exists('*timer_stop')
+    call timer_stop(timer)
   endif
   let win_number = win_id2win(a:winid)
   if win_number > 0
@@ -130,6 +147,7 @@ function! s:ArchitectureModel(spec) abort
 endfunction
 
 function! s:RenderArchitecture(spec, winid) abort
+  unlet! b:oberon_graph_fallback
   let model = s:ArchitectureModel(a:spec)
   let blocks = []
   for comp_id in sort(keys(model.comps))
@@ -139,14 +157,45 @@ function! s:RenderArchitecture(spec, winid) abort
       call add(blocks, block)
     endif
   endfor
+  let relation = getwinvar(a:winid, 'oberon_preview_model', {})
+  let relation.spec = deepcopy(a:spec)
+  if !has_key(relation, 'buffer')
+    let relation.buffer = bufnr('%')
+  endif
+  call setwinvar(a:winid, 'oberon_preview_model', relation)
+  if s:UseGraphviz()
+    let bundle = s:GraphvizBundle('Architecture', 'Oberon Architect', blocks,
+          \ model, a:winid)
+    let bundle.kind = 'architect'
+    let bundle.spec = copy(a:spec)
+    call s:GraphvizRender(bundle)
+    return
+  endif
   call s:RenderBlocks('Architecture', blocks, model, 'root', a:winid,
         \ 'Oberon Architect')
 endfunction
 
+function! s:RenderLegacyArchitecture(bundle) abort
+  let blocks = []
+  for comp_id in sort(keys(a:bundle.model.comps))
+    if a:bundle.model.comps[comp_id].kind !=# 'external'
+      let block = s:MakeBlock(a:bundle.model.comps[comp_id])
+      let block.level = a:bundle.model.comps[comp_id].level
+      call add(blocks, block)
+    endif
+  endfor
+  call s:RenderBlocks('Architecture', blocks, a:bundle.model, 'root',
+        \ a:bundle.winid, 'Oberon Architect')
+endfunction
+
 function! oberon#graph#PreviewArchitecture(modules, edges) abort
   let previewwin = s:OpenPreviewWindow()
-  call s:RenderArchitecture({'modules': copy(a:modules), 'edges': copy(a:edges)},
-        \ previewwin)
+  let spec = {'modules': copy(a:modules), 'edges': copy(a:edges)}
+  let sourcewin = win_getid()
+  call setwinvar(previewwin, 'oberon_preview_model',
+        \ {'spec': deepcopy(spec), 'buffer': bufnr('%'),
+        \  'range': [0, 0], 'sourcewin': sourcewin})
+  call s:RenderArchitecture(spec, previewwin)
   if win_id2win(previewwin) > 0
     call win_gotoid(previewwin)
     call cursor(1, 1)
@@ -156,6 +205,1409 @@ endfunction
 
 function! oberon#graph#ClosePreview(winid) abort
   call s:ClosePreviewWindow(a:winid)
+endfunction
+
+function! oberon#graph#ConfirmPreview(confirmed) abort
+  let winid = s:FindPreviewWindow()
+  if winid == 0
+    return
+  endif
+  call oberon#architect#ApplyPreview(winid, a:confirmed)
+endfunction
+
+function! s:PromptConnectionTarget(source) abort
+  if exists('g:oberon_test_connection_target')
+    let target = g:oberon_test_connection_target
+  else
+    let target = input('Import from ' . a:source . ' to: ')
+  endif
+  if empty(target)
+    return ''
+  endif
+  let target = trim(target)
+  if target !~# '\m^[A-Za-z][A-Za-z0-9_]*$'
+    echo 'Oberon graph: invalid module name ' . target
+    return ''
+  endif
+  if index(oberon#parser#Keywords(), target) >= 0
+    echo 'Oberon graph: "' . target . '" is an Oberon keyword'
+    return ''
+  endif
+  if target ==# a:source
+    echo 'Oberon graph: a module cannot import itself'
+    return ''
+  endif
+  return target
+endfunction
+
+function! s:SelectedModuleItem() abort
+  let line_number = line('.')
+  let column_number = col('.')
+  for candidate in get(b:, 'oberon_graph_items', [])
+    if candidate.line == line_number && candidate.kind ==# 'module'
+      if has_key(candidate, 'col')
+        if column_number >= candidate.col && column_number <= candidate.end_col
+          return candidate
+        endif
+      else
+        return candidate
+      endif
+    endif
+  endfor
+  return {}
+endfunction
+
+function! s:SelectedConnection() abort
+  let line_number = line('.')
+  for candidate in get(b:, 'oberon_graph_edit_items', [])
+    if candidate.line == line_number && candidate.kind ==# 'connection'
+      return candidate
+    endif
+  endfor
+  return {}
+endfunction
+
+function! s:EditConnection(source, target, add) abort
+  let file = oberon#index#FindModule(a:source)
+  if empty(file)
+    echo 'Oberon graph: source for ' . a:source . ' was not found'
+    return
+  endif
+  let bufnr = bufnr(file)
+  if bufnr <= 0
+    execute 'silent badd ' . fnameescape(file)
+    let bufnr = bufnr(file)
+  endif
+  if bufnr <= 0
+    echo 'Oberon graph: could not locate buffer for ' . a:source
+    return
+  endif
+  let had_changes = getbufvar(bufnr, '&modified')
+  call bufload(bufnr)
+  let data = oberon#index#BufferData(bufnr)
+  let imports = get(data, 'imports', [])
+  let existing = 0
+  for item in imports
+    if item.module ==# a:target
+      let existing = 1
+      break
+    endif
+  endfor
+  if a:add && existing
+    echo 'Oberon graph: ' . a:source . ' already imports ' . a:target
+    return
+  endif
+  if !a:add && !existing
+    echo 'Oberon graph: ' . a:source . ' does not import ' . a:target
+    return
+  endif
+  let lines = getbufline(bufnr, 1, '$')
+  let range = s:ImportRange(lines)
+  if empty(range)
+    if a:add
+      call s:InsertImportClause(lines, [a:target])
+    endif
+  else
+    let first = range[0]
+    let last = range[1]
+    let combined = s:JoinImportLines(lines, first, last)
+    if a:add
+      let combined = s:AddImportName(combined, a:target)
+    else
+      let combined = s:RemoveImportName(combined, a:target)
+    endif
+    call remove(lines, first - 1, last - 1)
+    if combined !~# '^\s*IMPORT\s*;\s*$'
+      call insert(lines, combined, first - 1)
+    endif
+  endif
+  call setbufline(bufnr, 1, lines)
+  if had_changes
+    echo 'Oberon graph: updated ' . fnamemodify(file, ':t')
+          \ . ' in memory (buffer already had unsaved changes)'
+  elseif !getbufvar(bufnr, '&readonly') && getbufvar(bufnr, '&modifiable')
+    call writefile(getbufline(bufnr, 1, '$'), file)
+    call setbufvar(bufnr, '&modified', 0)
+    call oberon#index#Clear()
+  else
+    echo 'Oberon graph: ' . fnamemodify(file, ':t') . ' is read-only'
+  endif
+  call oberon#graph#Refresh()
+endfunction
+
+function! s:ImportRange(lines) abort
+  let first = 0
+  let last = 0
+  let in_import = 0
+  for index in range(len(a:lines))
+    let line = a:lines[index]
+    if line =~# '^\s*IMPORT\b'
+      let first = index + 1
+      let last = index + 1
+      let in_import = line !~# ';\s*$'
+    elseif in_import
+      let last = index + 1
+      let in_import = line !~# ';\s*$'
+    endif
+  endfor
+  return first > 0 ? [first, last] : []
+endfunction
+
+function! s:JoinImportLines(lines, first, last) abort
+  let parts = []
+  for line in a:lines[a:first - 1 : a:last - 1]
+    call add(parts, trim(line))
+  endfor
+  let merged = substitute(join(parts, ' '), '\m^\s*IMPORT\s*', 'IMPORT ', '')
+  return substitute(merged, '\s*;\s*$', ';', '')
+endfunction
+
+function! s:AddImportName(line, name) abort
+  let body = substitute(a:line, '\m^\s*IMPORT\s*', '', '')
+  let body = substitute(body, '\s*;\s*$', '', '')
+  if empty(body)
+    return 'IMPORT ' . a:name . ';'
+  endif
+  return 'IMPORT ' . body . ', ' . a:name . ';'
+endfunction
+
+function! s:RemoveImportName(line, name) abort
+  let body = substitute(a:line, '\m^\s*IMPORT\s*', '', '')
+  let body = substitute(body, '\s*;\s*$', '', '')
+  let items = split(body, ',')
+  let kept = []
+  for item in items
+    let item = trim(item)
+    if empty(item)
+      continue
+    endif
+    let module = item =~# ':=' ? trim(matchstr(item, ':=\s*\zs.*$')) : item
+    if module !=# a:name
+      call add(kept, item)
+    endif
+  endfor
+  if empty(kept)
+    return 'IMPORT ;'
+  endif
+  return 'IMPORT ' . join(kept, ', ') . ';'
+endfunction
+
+function! s:InsertImportClause(lines, names) abort
+  let index = 0
+  while index < len(a:lines) && a:lines[index] !~# '^\s*MODULE\b'
+    let index += 1
+  endwhile
+  if index < len(a:lines)
+    let index += 1
+  endif
+  call insert(a:lines, '', index)
+  call insert(a:lines, 'IMPORT ' . join(a:names, ', ') . ';', index)
+  if index + 2 < len(a:lines) && a:lines[index + 2] !~# '^\s*$'
+    call insert(a:lines, '', index + 2)
+  endif
+endfunction
+
+function! oberon#graph#AddConnection() abort
+  if get(b:, 'oberon_graph_preview', 0)
+    return oberon#architect#PreviewAddConnection()
+  endif
+  let module = s:SelectedModuleItem()
+  if empty(module)
+    echo 'Oberon graph: select a module block first'
+    return
+  endif
+  let target = s:PromptConnectionTarget(module.module)
+  if empty(target)
+    return
+  endif
+  call s:EditConnection(module.module, target, 1)
+endfunction
+
+function! oberon#graph#DeleteConnection() abort
+  if get(b:, 'oberon_graph_preview', 0)
+    return oberon#architect#PreviewDeleteConnection()
+  endif
+  let connection = s:SelectedConnection()
+  if empty(connection)
+    echo 'Oberon graph: select a connection in Connections: below the diagram'
+    return
+  endif
+  call s:EditConnection(connection.source, connection.target, 0)
+endfunction
+
+function! s:GraphvizEngine() abort
+  let engine = tolower(get(g:, 'oberon_graph_engine', 'auto'))
+  if index(['auto', 'graphviz', 'legacy'], engine) < 0
+    return 'auto'
+  endif
+  return engine
+endfunction
+
+function! s:GraphvizAvailable() abort
+  return executable(get(g:, 'oberon_graph_dot', 'dot'))
+endfunction
+
+function! s:UseGraphviz() abort
+  let engine = s:GraphvizEngine()
+  if engine ==# 'legacy'
+    return 0
+  endif
+  if exists('b:oberon_graph_fallback') && b:oberon_graph_fallback
+    return 0
+  endif
+  return s:GraphvizAvailable()
+endfunction
+
+function! s:DotQuote(text) abort
+  return '"' . escape(a:text, '\"') . '"'
+endfunction
+
+function! s:GraphvizBundle(title, header, blocks, model, winid) abort
+  let node_blocks = {}
+  for block in a:blocks
+    let node_blocks[block.id] = block
+  endfor
+  let [internal, portals] = s:EdgesForBlocks(a:blocks, a:model)
+  let edge_list = []
+  for edge in internal
+    call add(edge_list, {'from': edge.from, 'to': edge.to,
+          \ 'to_comp': edge.to, 'external': 0})
+  endfor
+  for edge in portals
+    call add(edge_list, {'from': edge.from, 'to': edge.to_comp,
+          \ 'to_comp': edge.to_comp, 'external': 1})
+  endfor
+  let page_comps = {}
+  for block in a:blocks
+    if has_key(a:model.comps, block.id)
+      let page_comps[block.id] = 1
+      for comp_id in block.comps
+        if !has_key(page_comps, comp_id)
+          let page_comps[comp_id] = 1
+        endif
+      endfor
+    endif
+  endfor
+  return {
+        \ 'title': a:title, 'header': a:header, 'blocks': a:blocks,
+        \ 'node_blocks': node_blocks, 'internal': internal, 'portals': portals,
+        \ 'edges': edge_list, 'model': deepcopy(a:model), 'winid': a:winid,
+        \ 'sync': 0, 'kind': 'page',
+        \ 'cache_key': a:title . "\t" . a:header . "\t"
+        \   . string(map(copy(a:blocks), '[v:val.id, v:val.label, v:val.kind]'))
+        \   . "\t" . string(edge_list)
+        \   . "\t" . winwidth(a:winid) . 'x' . winheight(a:winid)
+        \   . "\t" . get(g:, 'oberon_graph_ascii', 0)}
+endfunction
+
+function! s:GraphvizDOT(bundle) abort
+  let lines = ['digraph OberonGraph {', '  rankdir=TB;', '  splines=ortho;',
+        \ '  graph [pad="0.2", nodesep="0.25", ranksep="0.35"];',
+        \ '  node [shape=box, fontname="monospace", fontsize=10];',
+        \ '  edge [arrowsize=0.6];']
+  let ids = {}
+  let index = 0
+  for block in a:bundle.blocks
+    let id = 'n' . index
+    let ids[block.id] = id
+    if block.kind ==# 'module' || block.kind ==# 'cycle'
+      call add(lines, '  ' . id . ' [label=' . s:DotQuote(block.label) . '];')
+    elseif block.kind ==# 'group'
+      call add(lines, '  ' . id . ' [label=' . s:DotQuote(block.label)
+            \ . ', style=dashed];')
+    elseif block.kind ==# 'external'
+      call add(lines, '  ' . id . ' [label=' . s:DotQuote(block.label)
+            \ . ', style=dashed];')
+    else
+      call add(lines, '  ' . id . ' [label=' . s:DotQuote(block.label) . '];')
+    endif
+    let index += 1
+  endfor
+  let edge_ids = {}
+  let edge_index = 0
+  for edge in a:bundle.edges
+    if !has_key(ids, edge.from) || !has_key(ids, edge.to)
+      continue
+    endif
+    let key = edge.from . "\t" . edge.to
+    if has_key(edge_ids, key)
+      continue
+    endif
+    let edge_ids[key] = 'e' . edge_index
+    let attrs = 'id="e' . edge_index . '"'
+    if edge.external
+      let attrs .= ', style=dashed'
+    endif
+    call add(lines, '  ' . ids[edge.from] . ' -> ' . ids[edge.to]
+          \ . ' [' . attrs . '];')
+    let edge_index += 1
+  endfor
+  call add(lines, '}')
+  return join(lines, "\n")
+endfunction
+
+function! s:ParsePlainLine(line) abort
+  let tokens = []
+  let pos = 0
+  let length = strlen(a:line)
+  while pos < length
+    while pos < length && a:line[pos] =~# '\s'
+      let pos += 1
+    endwhile
+    if pos >= length
+      break
+    endif
+    if a:line[pos] ==# '"'
+      let pos += 1
+      let value = ''
+      while pos < length
+        if a:line[pos] ==# '\\' && pos + 1 < length
+          let value .= a:line[pos + 1]
+          let pos += 2
+        elseif a:line[pos] ==# '"'
+          let pos += 1
+          break
+        else
+          let value .= a:line[pos]
+          let pos += 1
+        endif
+      endwhile
+      call add(tokens, value)
+    else
+      let start = pos
+      while pos < length && a:line[pos] !~# '\s'
+        let pos += 1
+      endwhile
+      call add(tokens, strpart(a:line, start, pos - start))
+    endif
+  endwhile
+  return tokens
+endfunction
+
+function! s:ParsePlain(output) abort
+  let graph = {'width': 0, 'height': 0, 'nodes': [], 'edges': []}
+  for line in split(a:output, "\n")
+    if line =~# '^graph '
+      let tokens = split(line)
+      if len(tokens) >= 4
+        let graph.width = str2float(tokens[2])
+        let graph.height = str2float(tokens[3])
+      endif
+    elseif line =~# '^node '
+      let tokens = s:ParsePlainLine(line)
+      if len(tokens) >= 6
+        call add(graph.nodes, {
+              \ 'id': tokens[1], 'x': str2float(tokens[2]),
+              \ 'y': str2float(tokens[3]), 'w': str2float(tokens[4]),
+              \ 'h': str2float(tokens[5]),
+              \ 'label': len(tokens) > 6 ? tokens[6] : tokens[1]})
+      endif
+    elseif line =~# '^edge '
+      let tokens = s:ParsePlainLine(line)
+      if len(tokens) >= 4
+        let point_count = str2nr(tokens[3])
+        let points = []
+        let index = 0
+        while index + 1 < point_count * 2 && 4 + index + 1 < len(tokens)
+          call add(points, [str2float(tokens[4 + index]),
+                \ str2float(tokens[4 + index + 1])])
+          let index += 2
+        endwhile
+        call add(graph.edges, {
+              \ 'from': tokens[1], 'to': tokens[2], 'points': points})
+      endif
+    endif
+  endfor
+  return graph
+endfunction
+
+function! s:GraphvizMap(bundle, graph) abort
+  let node_by_id = {}
+  for node in a:graph.nodes
+    let node_by_id[node.id] = node
+  endfor
+  let blocks = []
+  let id_by_block = {}
+  let index = 0
+  for block in a:bundle.blocks
+    let id = 'n' . index
+    let id_by_block[block.id] = id
+    let mapped = copy(block)
+    let mapped.graphviz_id = id
+    let node = get(node_by_id, id, {})
+    let mapped.found = !empty(node)
+    let mapped.w = get(node, 'w', 0.0)
+    let mapped.h = get(node, 'h', 0.0)
+    let mapped.x = get(node, 'x', 0.0)
+    let mapped.y = get(node, 'y', 0.0)
+    let mapped.label = get(node, 'label', '')
+    if get(mapped, 'label', '') ==# ''
+      let mapped.label = block.label
+    endif
+    call add(blocks, mapped)
+    let index += 1
+  endfor
+  return {'nodes': blocks, 'edges': a:graph.edges, 'id_by_block': id_by_block}
+endfunction
+
+function! s:GraphvizScale(graph, width, height) abort
+  let gwidth = a:graph.width
+  let gheight = a:graph.height
+  if gwidth < 1.0
+    let gwidth = 1.0
+  endif
+  if gheight < 1.0
+    let gheight = 1.0
+  endif
+  let avail_w = a:width - 2
+  if avail_w < 20
+    let avail_w = 20
+  endif
+  let avail_h = a:height - 2
+  if avail_h < 6
+    let avail_h = 6
+  endif
+  let sx = (avail_w + 0.0) / gwidth
+  if sx < 1.0
+    let sx = 1.0
+  elseif sx > 4.0
+    let sx = 4.0
+  endif
+  let sy = (avail_h + 0.0) / gheight
+  if sy < 0.5
+    let sy = 0.5
+  elseif sy > 2.0
+    let sy = 2.0
+  endif
+  return [sx, sy]
+endfunction
+
+function! s:GraphvizBoxLines(label, width, chars) abort
+  let fitted = s:FitLabel(a:label, max([1, a:width - 4]))
+  let inner = max([1, a:width - 4])
+  let top = a:chars.tl . repeat(a:chars.h, a:width - 2) . a:chars.tr
+  let mid = a:chars.v . ' ' . s:PadRight(fitted, inner) . ' ' . a:chars.v
+  let bottom = a:chars.bl . repeat(a:chars.h, a:width - 2) . a:chars.br
+  return [top, mid, bottom]
+endfunction
+
+function! s:GraphvizPathPoints(edge, coords) abort
+  let points = []
+  for point in a:edge.points
+    call add(points, s:GraphvizToCell(a:coords, point[0], point[1]))
+  endfor
+  return points
+endfunction
+
+function! s:GraphvizToCell(coords, x, y) abort
+  return [
+        \ a:coords.offset_x + float2nr(round(a:x * a:coords.sx)),
+        \ a:coords.offset_y + float2nr(round((a:coords.graph.height - a:y) * a:coords.sy))]
+endfunction
+
+function! s:GraphvizGrid(width, height) abort
+  let cells = []
+  for row in range(a:height)
+    call add(cells, repeat([' '], a:width))
+  endfor
+  return cells
+endfunction
+
+function! s:DrawLine(cells, x1, y1, x2, y2, unicode) abort
+  let dx = abs(a:x2 - a:x1)
+  let dy = abs(a:y2 - a:y1)
+  let sx = a:x1 < a:x2 ? 1 : -1
+  let sy = a:y1 < a:y2 ? 1 : -1
+  let err = dx - dy
+  let x = a:x1
+  let y = a:y1
+  while 1
+    if y >= 0 && y < len(a:cells) && x >= 0 && x < len(a:cells[y])
+      if a:cells[y][x] ==# ' '
+        let a:cells[y][x] = (dx >= dy) ? (a:unicode ? '─' : '-') : (a:unicode ? '│' : '|')
+      endif
+    endif
+    if x == a:x2 && y == a:y2
+      break
+    endif
+    let e2 = 2 * err
+    if e2 > -dy
+      let err -= dy
+      let x += sx
+    endif
+    if e2 < dx
+      let err += dx
+      let y += sy
+    endif
+  endwhile
+endfunction
+
+function! s:GraphvizGlyph(cells, x, y, mask, unicode) abort
+  if a:y < 0 || a:y >= len(a:cells) || a:x < 0 || a:x >= len(a:cells[a:y])
+    return
+  endif
+  let current = a:cells[a:y][a:x]
+  let bits = 0
+  if current ==# (a:unicode ? '│' : '|')
+    let bits = 3
+  elseif current ==# (a:unicode ? '─' : '-')
+    let bits = 12
+  elseif current ==# 'v'
+    let bits = 3
+  endif
+  let merged = or(bits, a:mask)
+  let glyphs = {
+        \ 0: ' ',
+        \ 1: a:unicode ? '│' : '|', 2: a:unicode ? '│' : '|',
+        \ 3: a:unicode ? '│' : '|',
+        \ 4: a:unicode ? '─' : '-', 8: a:unicode ? '─' : '-',
+        \ 12: a:unicode ? '─' : '-',
+        \ 5: a:unicode ? '┘' : '+', 9: a:unicode ? '└' : '+',
+        \ 6: a:unicode ? '┐' : '+', 10: a:unicode ? '┌' : '+',
+        \ 7: a:unicode ? '┤' : '+', 11: a:unicode ? '├' : '+',
+        \ 13: a:unicode ? '┴' : '+', 14: a:unicode ? '┬' : '+',
+        \ 15: a:unicode ? '┼' : '+'}
+  let a:cells[a:y][a:x] = get(glyphs, string(merged),
+        \ a:unicode ? '┼' : '+')
+endfunction
+
+function! s:GraphvizSegment(cells, x1, y1, x2, y2, unicode) abort
+  if a:x1 == a:x2 && a:y1 == a:y2
+    return
+  endif
+  if a:y1 == a:y2
+    let left = min([a:x1, a:x2])
+    let right = max([a:x1, a:x2])
+    call s:GraphvizGlyph(a:cells, left, a:y1, 4, a:unicode)
+    let x = left + 1
+    while x < right
+      call s:GraphvizGlyph(a:cells, x, a:y1, 12, a:unicode)
+      let x += 1
+    endwhile
+    call s:GraphvizGlyph(a:cells, right, a:y1, 8, a:unicode)
+  elseif a:x1 == a:x2
+    let top = min([a:y1, a:y2])
+    let bottom = max([a:y1, a:y2])
+    call s:GraphvizGlyph(a:cells, a:x1, top, 2, a:unicode)
+    let y = top + 1
+    while y < bottom
+      call s:GraphvizGlyph(a:cells, a:x1, y, 3, a:unicode)
+      let y += 1
+    endwhile
+    call s:GraphvizGlyph(a:cells, a:x1, bottom, 1, a:unicode)
+  endif
+endfunction
+
+function! s:CompareFloatDesc(left, right) abort
+  if a:left == a:right
+    return 0
+  endif
+  return a:left > a:right ? -1 : 1
+endfunction
+
+function! s:CompareByTarget(edges, info, a, b) abort
+  let left = a:info[a:edges[a:a].to].gx
+  let right = a:info[a:edges[a:b].to].gx
+  if left == right
+    return a:a - a:b
+  endif
+  return left < right ? -1 : 1
+endfunction
+
+function! s:CompareBySource(edges, info, a, b) abort
+  let left = a:info[a:edges[a:a].from].gx
+  let right = a:info[a:edges[a:b].from].gx
+  if left == right
+    return a:a - a:b
+  endif
+  return left < right ? -1 : 1
+endfunction
+
+function! s:CompareScoredChannel(a, b) abort
+  if a:a[0] != a:b[0]
+    return a:a[0] - a:b[0]
+  endif
+  if a:a[1] != a:b[1]
+    return a:a[1] - a:b[1]
+  endif
+  return a:a[2] - a:b[2]
+endfunction
+
+function! s:CompareGapSegment(a, b) abort
+  if a:a.kind !=# a:b.kind
+    let order = {'src': 0, 'adj': 1, 'dst': 2}
+    return get(order, a:a.kind, 3) - get(order, a:b.kind, 3)
+  endif
+  let a_left = min([a:a.x1, a:a.x2])
+  let b_left = min([a:b.x1, a:b.x2])
+  if a_left == b_left
+    return 0
+  endif
+  return a_left < b_left ? -1 : 1
+endfunction
+
+function! s:GraphvizOverlaps(intervals, left, right) abort
+  for interval in a:intervals
+    if !(a:right + 1 < interval[0] || interval[1] + 1 < a:left)
+      return 1
+    endif
+  endfor
+  return 0
+endfunction
+
+function! s:CompareInfoLeft(info, left, right) abort
+  return a:info[a:left].left - a:info[a:right].left
+endfunction
+
+function! s:GraphvizResolveRows(info, gids, ranks, offset_x) abort
+  for rank in range(len(a:ranks))
+    let row = sort(filter(copy(a:gids), 'a:info[v:val].rank == ' . rank),
+          \ function('s:CompareInfoLeft', [a:info]))
+    let cursor = a:offset_x
+    for gid in row
+      if a:info[gid].left < cursor
+        let a:info[gid].left = cursor
+      endif
+      let a:info[gid].cx = a:info[gid].left + a:info[gid].bw / 2
+      let cursor = a:info[gid].left + a:info[gid].bw + 2
+    endfor
+  endfor
+endfunction
+
+function! s:GraphvizRowBounds(info, gids, ranks, rank, gid, offset_x) abort
+  let row = sort(filter(copy(a:gids), 'a:info[v:val].rank == ' . a:rank),
+        \ function('s:CompareInfoLeft', [a:info]))
+  let pos = index(row, a:gid)
+  let lo = a:offset_x
+  if pos > 0
+    let prev = a:info[row[pos - 1]]
+    let lo = prev.left + prev.bw + 2
+  endif
+  let hi = 1000
+  if pos < len(row) - 1
+    let next = a:info[row[pos + 1]]
+    let hi = next.left - 2
+  endif
+  return [lo, hi]
+endfunction
+
+function! s:GraphvizDraw(bundle, graph, mapped, winid) abort
+  let chars = s:Chars()
+  let unicode = s:UseUnicode()
+  let offset_x = 2
+  let offset_y = 2
+
+  let info = {}
+  for block in a:mapped.nodes
+    let gid = get(block, 'graphviz_id', '')
+    if empty(gid)
+      continue
+    endif
+    let info[gid] = {'block': block, 'gx': block.x, 'gy': block.y,
+          \ 'rank': 0, 'indeg': 0, 'outdeg': 0, 'cx': 0, 'left': 0, 'bw': 0}
+  endfor
+  if empty(info)
+    return
+  endif
+
+  let levels = []
+  for gid in keys(info)
+    let y = info[gid].gy
+    let found = 0
+    for value in levels
+      if abs(value - y) < 0.01
+        let found = 1
+        break
+      endif
+    endfor
+    if !found
+      call add(levels, y)
+    endif
+  endfor
+  call sort(levels, function('s:CompareFloatDesc'))
+  let gids = keys(info)
+  for gid in gids
+    let index = 0
+    while index < len(levels)
+      if abs(levels[index] - info[gid].gy) < 0.01
+        let info[gid].rank = index
+        break
+      endif
+      let index += 1
+    endwhile
+  endfor
+
+  let edges = a:mapped.edges
+  let edge_list = []
+  let adjacency = {}
+  for gid in gids
+    let adjacency[gid] = []
+  endfor
+  for index in range(len(edges))
+    let edge = edges[index]
+    if !has_key(info, edge.from) || !has_key(info, edge.to)
+      continue
+    endif
+    let info[edge.from].outdeg += 1
+    let info[edge.to].indeg += 1
+    call add(adjacency[edge.from], edge.to)
+    call add(adjacency[edge.to], edge.from)
+    call add(edge_list, index)
+  endfor
+
+  for gid in gids
+    let block = info[gid].block
+    let label_w = strdisplaywidth(s:FitLabel(block.label, s:max_label_width)) + 4
+    let ports_w = max([info[gid].indeg, info[gid].outdeg]) + 2
+    let info[gid].bw = max([label_w, ports_w, 8])
+  endfor
+
+  let sx = 10
+  let gi = 0
+  while gi < len(gids)
+    let gj = gi + 1
+    while gj < len(gids)
+      if info[gids[gi]].rank == info[gids[gj]].rank
+        let dx = abs(info[gids[gi]].gx - info[gids[gj]].gx)
+        if dx > 0.001
+          let need = (info[gids[gi]].bw + info[gids[gj]].bw) / 2.0 + 2.0
+          let wanted = float2nr(ceil(need / dx))
+          if wanted > sx
+            let sx = wanted
+          endif
+        endif
+      endif
+      let gj += 1
+    endwhile
+    let gi += 1
+  endwhile
+  if sx > 30
+    let sx = 30
+  endif
+
+  for gid in gids
+    let info[gid].cx = offset_x + float2nr(round(info[gid].gx * sx))
+    let info[gid].left = info[gid].cx - info[gid].bw / 2
+  endfor
+  call s:GraphvizResolveRows(info, gids, levels, offset_x)
+
+  for iteration in range(4)
+    for gid in gids
+      let neighbors = adjacency[gid]
+      if empty(neighbors)
+        continue
+      endif
+      let wanted = []
+      for neighbor in neighbors
+        call add(wanted, info[neighbor].cx)
+      endfor
+      call sort(wanted, 'n')
+      let target = wanted[len(wanted) / 2]
+      if target == info[gid].cx
+        continue
+      endif
+      let bounds = s:GraphvizRowBounds(info, gids, levels,
+            \ info[gid].rank, gid, offset_x)
+      let half = info[gid].bw / 2
+      let cx = target
+      if cx < bounds[0] + half
+        let cx = bounds[0] + half
+      endif
+      if cx > bounds[1] - half
+        let cx = bounds[1] - half
+      endif
+      let info[gid].left = cx - half
+      let info[gid].cx = cx
+    endfor
+    call s:GraphvizResolveRows(info, gids, levels, offset_x)
+  endfor
+
+  for gid in gids
+    if empty(adjacency[gid])
+      continue
+    endif
+    let centers = []
+    for neighbor in adjacency[gid]
+      call add(centers, info[neighbor].cx)
+    endfor
+    let bounds = s:GraphvizRowBounds(info, gids, levels,
+          \ info[gid].rank, gid, offset_x)
+    let left = info[gid].left
+    let right = info[gid].left + info[gid].bw - 1
+    for center in centers
+      if center < left
+        let left = center
+      endif
+      if center > right
+        let right = center
+      endif
+    endfor
+    if left >= bounds[0] && right <= bounds[1]
+          \ && right - left + 1 <= 2 * len(info[gid].block.label) + 20
+      let info[gid].left = left
+      let info[gid].bw = right - left + 1
+    endif
+  endfor
+  call s:GraphvizResolveRows(info, gids, levels, offset_x)
+
+  let edge_src = {}
+  let edge_dst = {}
+  let edge_channel = {}
+  for edge_index in edge_list
+    let edge = edges[edge_index]
+    let source = info[edge.from]
+    let target = info[edge.to]
+    let lo = max([source.left + 1, target.left + 1])
+    let hi = min([source.left + source.bw - 2, target.left + target.bw - 2])
+    if lo <= hi
+      let x = (source.cx + target.cx) / 2
+      let x = min([max([x, lo]), hi])
+      let edge_src[edge_index] = x
+      let edge_dst[edge_index] = x
+      let edge_channel[edge_index] = x
+    else
+      let edge_src[edge_index] = source.cx
+      let edge_dst[edge_index] = target.cx
+      let edge_channel[edge_index] = source.cx
+    endif
+  endfor
+
+  let max_x = offset_x
+  for gid in gids
+    if info[gid].left + info[gid].bw + 4 > max_x
+      let max_x = info[gid].left + info[gid].bw + 4
+    endif
+  endfor
+
+  let channels = {}
+  let routes = []
+  for edge_index in edge_list
+    let edge = edges[edge_index]
+    let source = info[edge.from]
+    let target = info[edge.to]
+    let sr = source.rank
+    let tr = target.rank
+    if sr >= tr
+      continue
+    endif
+    let sxp = edge_src[edge_index]
+    let dxp = edge_dst[edge_index]
+    let channel = edge_channel[edge_index]
+    if sxp != dxp
+      let lo = min([sxp, dxp])
+      let hi = max([sxp, dxp])
+      let scored = []
+      for candidate in range(offset_x, max_x + 24)
+        let blocked = 0
+        for gid in gids
+          if info[gid].rank > sr && info[gid].rank < tr
+            if info[gid].left <= candidate && candidate <= info[gid].left + info[gid].bw - 1
+              let blocked = 1
+              break
+            endif
+          endif
+        endfor
+        if blocked
+          continue
+        endif
+        for used in get(channels, candidate, [])
+          if !(tr < used[0] || used[1] < sr)
+            let blocked = 1
+            break
+          endif
+        endfor
+        if blocked
+          continue
+        endif
+        let inside = candidate >= lo && candidate <= hi
+        let dist = abs(candidate - sxp) + abs(candidate - dxp)
+        call add(scored, [inside ? 0 : 1, dist, candidate])
+      endfor
+      if empty(scored)
+        let channel = sxp
+      else
+        call sort(scored, function('s:CompareScoredChannel'))
+        let channel = scored[0][2]
+      endif
+    endif
+    if !has_key(channels, channel)
+      let channels[channel] = []
+    endif
+    call add(channels[channel], [sr, tr])
+    call add(routes, {'edge_index': edge_index, 'from': edge.from, 'to': edge.to,
+          \ 'sr': sr, 'tr': tr, 'sxp': sxp, 'dxp': dxp, 'channel': channel})
+  endfor
+
+  let gap_count = len(levels) - 1
+  let gap_segments = {}
+  for gap in range(gap_count)
+    let gap_segments[gap] = []
+  endfor
+  for route in routes
+    if route.tr == route.sr + 1
+      if route.sxp != route.dxp
+        call add(gap_segments[route.sr], {
+              \ 'route': route, 'kind': 'adj',
+              \ 'x1': route.sxp, 'x2': route.dxp})
+      endif
+    else
+      if route.sxp != route.channel
+        call add(gap_segments[route.sr], {
+              \ 'route': route, 'kind': 'src',
+              \ 'x1': route.sxp, 'x2': route.channel})
+      endif
+      if route.channel != route.dxp
+        call add(gap_segments[route.tr - 1], {
+              \ 'route': route, 'kind': 'dst',
+              \ 'x1': route.channel, 'x2': route.dxp})
+      endif
+    endif
+  endfor
+
+  let gap_rows = {}
+  for gap in range(gap_count)
+    let segments = gap_segments[gap]
+    call sort(segments, function('s:CompareGapSegment'))
+    let row_intervals = []
+    for segment in segments
+      let left = min([segment.x1, segment.x2])
+      let right = max([segment.x1, segment.x2])
+      let row = -1
+      let index = 0
+      while index < len(row_intervals)
+        if !s:GraphvizOverlaps(row_intervals[index], left, right)
+          let row = index
+          break
+        endif
+        let index += 1
+      endwhile
+      if row < 0
+        let row = len(row_intervals)
+        call add(row_intervals, [])
+      endif
+      call add(row_intervals[row], [left, right])
+      let segment.row = row
+    endfor
+    let gap_rows[gap] = row_intervals
+  endfor
+
+  let rank_top = []
+  let y = offset_y
+  for rank in range(len(levels))
+    call add(rank_top, y)
+    let y += 3
+    if rank < gap_count
+      let height = max([2, len(gap_rows[rank])])
+      let y += height
+    endif
+  endfor
+  let total_height = y + 2
+
+  let segment_rows = {}
+  for gap in range(gap_count)
+    let start_y = rank_top[gap] + 3
+    for segment in gap_segments[gap]
+      let segment.abs_row = start_y + segment.row
+      let segment_rows[segment.route.edge_index . "\t" . segment.kind] = segment
+    endfor
+  endfor
+
+  let total_width = max_x + 2
+  let diagram = s:NewDiagram(total_width, total_height)
+  let cells = diagram.cells
+  let masks = diagram.masks
+  let owners = diagram.owners
+  let crossings = diagram.crossings
+
+  for route in routes
+    let owner = string(route.edge_index)
+    let source_bottom = rank_top[route.sr] + 2
+    let target_top = rank_top[route.tr]
+    let source_row = source_bottom
+    let target_row = target_top - 1
+    let source_segment = get(segment_rows,
+          \ route.edge_index . "\t" . (route.tr == route.sr + 1 ? 'adj' : 'src'), {})
+    if !empty(source_segment)
+      let source_row = source_segment.abs_row
+    endif
+    let target_segment = get(segment_rows, route.edge_index . "\tdst", {})
+    if !empty(target_segment)
+      let target_row = target_segment.abs_row
+    endif
+    call s:AddVertical(masks, owners, crossings,
+          \ route.sxp, source_bottom, source_row, owner)
+    if route.sxp != route.channel
+      call s:AddHorizontal(masks, owners, crossings,
+            \ source_row, route.sxp, route.channel, owner)
+    endif
+    call s:AddVertical(masks, owners, crossings,
+          \ route.channel, source_row, target_row, owner)
+    if route.channel != route.dxp
+      call s:AddHorizontal(masks, owners, crossings,
+            \ target_row, route.channel, route.dxp, owner)
+    endif
+    call s:AddVertical(masks, owners, crossings,
+          \ route.dxp, target_row, target_top, owner)
+    call s:SetArrow(masks, owners, crossings,
+          \ target_top - 1, route.dxp, 'down', owner)
+  endfor
+
+  for row in range(total_height)
+    for column in range(total_width)
+      if masks[row][column] != 0
+        let cells[row][column] = s:MaskGlyph(masks[row][column],
+              \ crossings[row][column], unicode)
+      endif
+    endfor
+  endfor
+
+  let placed = []
+  for gid in gids
+    call add(placed, {'block': info[gid].block, 'top': rank_top[info[gid].rank],
+          \ 'left': info[gid].left, 'width': info[gid].bw})
+  endfor
+  for item in placed
+    let block = item.block
+    let box = s:GraphvizBoxLines(block.label, item.width, chars)
+    for line_offset in range(len(box))
+      call s:PutText(cells, item.top + line_offset, item.left, box[line_offset])
+    endfor
+  endfor
+
+  let lines = []
+  let items = []
+  call s:AddLine(lines, items, a:bundle.header . ': ' . a:bundle.title, {})
+  if a:bundle.kind ==# 'architect'
+    let error = getwinvar(a:winid, 'oberon_preview_error', '')
+    if !empty(error)
+      call s:AddLine(lines, items, error, {})
+    endif
+    call s:AddLine(lines, items,
+          \ 'Enter: open  a: add connection  d: remove connection  y/n: confirm', {})
+  else
+    call s:AddLine(lines, items,
+          \ 'Enter: open  a: add connection  d: remove connection  Backspace: back', {})
+  endif
+  call s:AddLine(lines, items, '', {})
+  let base = len(lines)
+  for item in placed
+    let block = item.block
+    let top = item.top
+    let left = item.left
+    let box_w = item.width
+    let custom = get(get(a:bundle, 'node_items', {}), block.id, {})
+    if !empty(custom)
+      let node_item = copy(custom)
+    else
+      let node_item = {
+            \ 'kind': block.kind, 'key': 'block:' . block.id,
+            \ 'comp': block.id, 'label': block.label}
+      if block.kind ==# 'module'
+        let node_item.module = block.label
+      endif
+    endif
+    let node_item.line = base + top + 1
+    let node_item.col = s:ByteColumn(cells[top + 1], left)
+    let node_item.end_col = node_item.col
+          \ + strlen(join(cells[top + 1][left : left + box_w - 1], '')) - 1
+    if !has_key(node_item, 'key')
+      let node_item.key = 'block:' . block.id
+    endif
+    call add(items, node_item)
+    call add(items, extend(copy(node_item), {'line': node_item.line + 1}))
+    call add(items, extend(copy(node_item), {'line': node_item.line + 2}))
+  endfor
+  for row in cells
+    call add(lines, substitute(join(row, ''), ' \+$', '', ''))
+  endfor
+  while !empty(lines) && lines[-1] =~# '^\s*$'
+    call remove(lines, -1)
+  endwhile
+  call s:AddConnectionLines(lines, items, a:bundle.internal,
+        \ a:bundle.portals, a:bundle.model, chars)
+  if a:bundle.kind ==# 'architect'
+    call setbufvar(winbufnr(a:winid), 'oberon_graph_edit_items',
+          \ filter(copy(items), 'v:val.kind ==# "connection"'))
+  else
+    call setbufvar(winbufnr(a:winid), 'oberon_graph_edit_items', [])
+  endif
+  call s:RenderBuffer(lines, items, a:winid)
+endfunction
+
+function! s:GraphvizComplete(bundle, graph) abort
+  let mapped = s:GraphvizMap(a:bundle, a:graph)
+  if empty(mapped.nodes)
+    return 0
+  endif
+  call s:GraphvizDraw(a:bundle, a:graph, mapped, a:bundle.winid)
+  return 1
+endfunction
+
+function! s:GraphvizFinish(bundle, status, output) abort
+  if a:status != 0
+    call s:GraphvizFallback(a:bundle)
+    return
+  endif
+  let graph = s:ParsePlain(a:output)
+  if !s:GraphvizComplete(a:bundle, graph)
+    call s:GraphvizFallback(a:bundle)
+  endif
+endfunction
+
+function! s:GraphvizFallback(bundle) abort
+  let current = win_getid()
+  if a:bundle.winid != 0 && a:bundle.winid != current && s:WindowFor(a:bundle.winid)
+    call win_gotoid(a:bundle.winid)
+  endif
+  let b:oberon_graph_fallback = 1
+  if a:bundle.kind ==# 'architect'
+    call s:RenderLegacyArchitecture(a:bundle)
+  elseif a:bundle.kind ==# 'overview'
+    call s:RenderOverview(a:bundle.model, a:bundle.winid)
+  elseif a:bundle.kind ==# 'external'
+    call s:RenderExternalPage(a:bundle.model, a:bundle.winid)
+  elseif a:bundle.kind ==# 'cycle'
+    let comp = a:bundle.model.comps[a:bundle.comp_id]
+    call s:RenderCyclePage(comp, a:bundle.model, a:bundle.winid)
+  else
+    call s:RenderBlocks(a:bundle.title, a:bundle.blocks, a:bundle.model,
+          \ get(a:bundle, 'mode', 'root'), a:bundle.winid, a:bundle.header)
+  endif
+  if current != win_getid() && win_id2win(current) > 0
+    call win_gotoid(current)
+  endif
+endfunction
+
+function! s:GraphvizRender(bundle) abort
+  if !s:UseGraphviz()
+    call s:GraphvizFallback(a:bundle)
+    return
+  endif
+  if has_key(s:graphviz_cache, a:bundle.cache_key)
+    call s:GraphvizFinish(a:bundle, 0, s:graphviz_cache[a:bundle.cache_key])
+    return
+  endif
+  let dot = get(g:, 'oberon_graph_dot', 'dot')
+  let input = tempname()
+  call writefile(split(s:GraphvizDOT(a:bundle), "\n"), input)
+  try
+    let output = system(dot . ' -Tplain ' . shellescape(input))
+  finally
+    silent! call delete(input)
+  endtry
+  if !empty(output)
+    let s:graphviz_cache[a:bundle.cache_key] = output
+  endif
+  call s:GraphvizFinish(a:bundle, v:shell_error, output)
+endfunction
+
+function! s:FindPreviewWindow() abort
+  for info in getwininfo()
+    if getbufvar(info.bufnr, 'oberon_graph_preview', 0)
+      return info.winid
+    endif
+  endfor
+  return 0
+endfunction
+
+function! oberon#graph#PreviewChanged(winid) abort
+  let previewwin = s:FindPreviewWindow()
+  if previewwin == 0
+    return
+  endif
+  let saved = getwinvar(previewwin, 'oberon_preview_model', {})
+  let source_buf = get(saved, 'buffer', -1)
+  if a:winid != 0 && winbufnr(a:winid) != source_buf
+        \ && a:winid != previewwin
+    return
+  endif
+  call s:PreviewSchedule(previewwin)
+endfunction
+
+function! s:PreviewRefresh(winid) abort
+  if a:winid == 0 || !s:WindowFor(a:winid)
+    return
+  endif
+  let saved = getwinvar(a:winid, 'oberon_preview_model', {})
+  if empty(saved)
+    return
+  endif
+  let spec = s:PreviewSpecFromBuffer(a:winid, saved)
+  call setwinvar(a:winid, 'oberon_preview_error',
+        \ get(spec, 'error', ''))
+  if get(spec, 'error', '') ==# ''
+    call s:RenderArchitecture(spec, a:winid)
+  endif
+endfunction
+
+function! s:PreviewSpecFromBuffer(winid, saved) abort
+  let source_buf = get(a:saved, 'buffer', -1)
+  if source_buf <= 0 || !bufloaded(source_buf)
+    return {'error': 'Oberon architect: sketch buffer is not available'}
+  endif
+  let lines = getbufline(source_buf, 1, '$')
+  return oberon#architect#ParseLines(lines)
+endfunction
+
+function! s:PreviewSourceLines(winid) abort
+  let saved = getwinvar(a:winid, 'oberon_preview_model', {})
+  let source_buf = get(saved, 'buffer', -1)
+  if source_buf > 0 && bufloaded(source_buf)
+    return getbufline(source_buf, 1, '$')
+  endif
+  return getbufline(winbufnr(a:winid), 1, '$')
+endfunction
+
+function! s:PreviewUpdateText(winid, spec, lines) abort
+  let saved = getwinvar(a:winid, 'oberon_preview_model', {})
+  let source_buf = get(saved, 'buffer', -1)
+  if source_buf <= 0 || !bufloaded(source_buf)
+    return
+  endif
+  let rendered = oberon#architect#RenderSpec(a:spec, a:lines)
+  call setbufline(source_buf, 1, rendered)
+  setbufvar(source_buf, '&modified', 1)
+  let saved.rendered = 1
+endfunction
+
+function! s:PreviewSchedule(winid) abort
+  if a:winid == 0 || !s:WindowFor(a:winid)
+    return
+  endif
+  let delay = max([50, str2nr(string(get(g:, 'oberon_graph_debounce', 250)))])
+  let existing = getwinvar(a:winid, 'oberon_preview_timer', -1)
+  if existing > 0 && exists('*timer_stop')
+    call timer_stop(existing)
+  endif
+  if exists('*timer_start')
+    let timer = timer_start(delay, {-> s:PreviewRefresh(a:winid)})
+    call setwinvar(a:winid, 'oberon_preview_timer', timer)
+  else
+    call s:PreviewRefresh(a:winid)
+  endif
+endfunction
+
+function! s:PreviewSelectedConnection() abort
+  let line_number = line('.')
+  for item in get(b:, 'oberon_graph_items', [])
+    if item.kind ==# 'connection' && item.line == line_number
+      return item
+    endif
+  endfor
+  return {}
+endfunction
+
+function! s:PreviewAddConnection() abort
+  let previewwin = s:FindPreviewWindow()
+  if previewwin == 0
+    return
+  endif
+  if !win_id2win(previewwin)
+    return
+  endif
+  let saved = getwinvar(previewwin, 'oberon_preview_model', {})
+  let spec = get(saved, 'spec', {})
+  if empty(spec)
+    return
+  endif
+  let lines = s:PreviewSourceLines(previewwin)
+  let modules = sort(copy(spec.modules))
+  if empty(modules)
+    echo 'Oberon architect: no modules in sketch'
+    return
+  endif
+  let default_source = modules[0]
+  if win_getid() == previewwin
+    let selected = s:SelectedModuleItem()
+    if !empty(selected) && has_key(selected, 'label')
+      let default_source = selected.label
+    endif
+  endif
+  let source = input('Module: ', default_source)
+  if empty(source)
+    return
+  endif
+  let source = trim(source)
+  if index(modules, source) < 0
+    echo 'Oberon architect: unknown module ' . source
+    return
+  endif
+  let target = input('Dependency of ' . source . ': ')
+  if empty(target)
+    return
+  endif
+  let target = trim(target)
+  if target !~# '\m^[A-Za-z][A-Za-z0-9_]*$'
+        \ || index(oberon#parser#Keywords(), target) >= 0
+    echo 'Oberon architect: invalid module name ' . target
+    return
+  endif
+  if target ==# source
+    echo 'Oberon architect: a module cannot import itself'
+    return
+  endif
+  for edge in spec.edges
+    if edge.source ==# source && edge.target ==# target
+      echo 'Oberon architect: connection already exists'
+      return
+    endif
+  endfor
+  let candidate = copy(spec)
+  call add(candidate.edges, {'source': source, 'target': target})
+  if index(candidate.modules, target) < 0
+    call add(candidate.modules, target)
+  endif
+  let validated = oberon#architect#ParseLines(
+        \ oberon#architect#RenderSpec(candidate, lines))
+  if get(validated, 'error', '') !=# ''
+    echo validated.error
+    return
+  endif
+  call s:PreviewUpdateText(previewwin, candidate, lines)
+  call setwinvar(previewwin, 'oberon_preview_model',
+        \ extend(saved, {'spec': candidate}))
+  call s:RenderArchitecture(candidate, previewwin)
+endfunction
+
+function! s:PreviewDeleteConnection() abort
+  let previewwin = s:FindPreviewWindow()
+  if previewwin == 0
+    return
+  endif
+  let saved = getwinvar(previewwin, 'oberon_preview_model', {})
+  let spec = get(saved, 'spec', {})
+  if empty(spec) || empty(spec.edges)
+    echo 'Oberon architect: no connections to remove'
+    return
+  endif
+  let selected = win_getid() == previewwin ? s:PreviewSelectedConnection() : {}
+  if !empty(selected)
+    let source = selected.source
+    let target = selected.target
+  else
+    let choices = map(copy(spec.edges),
+          \ 'v:val.source . " --> " . v:val.target')
+    let choice = inputlist(['Remove connection:'] + choices)
+    if choice < 1 || choice > len(spec.edges)
+      return
+    endif
+    let focused = spec.edges[choice - 1]
+    let source = focused.source
+    let target = focused.target
+  endif
+  let edges = []
+  for edge in spec.edges
+    if edge.source !=# source || edge.target !=# target
+      call add(edges, edge)
+    endif
+  endfor
+  let candidate = copy(spec)
+  let candidate.edges = edges
+  let lines = s:PreviewSourceLines(previewwin)
+  call s:PreviewUpdateText(previewwin, candidate, lines)
+  call setwinvar(previewwin, 'oberon_preview_model',
+        \ extend(saved, {'spec': candidate}))
+  call s:RenderArchitecture(candidate, previewwin)
 endfunction
 
 function! s:AddLine(lines, items, text, item) abort
@@ -1100,8 +2552,20 @@ function! s:AddConnectionLines(lines, items, internal, portals, model, chars) ab
     return
   endif
   for edge in a:internal
+    let item = {}
+    if has_key(a:model.comps, edge.from) && has_key(a:model.comps, edge.to)
+          \ && a:model.comps[edge.from].kind ==# 'module'
+          \ && a:model.comps[edge.to].kind ==# 'module'
+      let item = {
+            \ 'kind': 'connection', 'source': edge.from_label,
+            \ 'target': edge.to_label,
+            \ 'key': 'connection:' . edge.from . ':' . edge.to}
+      if exists('b:oberon_graph_edit_items')
+        call add(b:oberon_graph_edit_items, item)
+      endif
+    endif
     call s:AddLine(a:lines, a:items,
-          \ '  ' . edge.from_label . a:chars.arrow . edge.to_label, {})
+          \ '  ' . edge.from_label . a:chars.arrow . edge.to_label, item)
   endfor
   for edge in a:portals
     let page_title = s:PageTitleForKey(a:model, edge.target_page)
@@ -1183,6 +2647,12 @@ function! s:RenderBlocks(title, blocks, model, mode, winid, header) abort
   let lines = []
   let items = []
   let blocks = s:BlocksWithLevels(a:blocks, a:model)
+  if s:UseGraphviz()
+    let bundle = s:GraphvizBundle(a:title, a:header, blocks, a:model, a:winid)
+    let bundle.mode = a:mode
+    call s:GraphvizRender(bundle)
+    return
+  endif
   call s:AddLine(lines, items, a:header . ': ' . a:title, {})
   if a:header ==# 'Oberon Graph'
     call s:AddLine(lines, items, 'Enter: open  Backspace: back', {})
@@ -1666,6 +3136,13 @@ function! s:RenderBuffer(lines, items, winid) abort
   call setline(1, a:lines)
   setlocal nomodifiable
   call setbufvar(bufnr, 'oberon_graph_items', a:items)
+  let edit_items = []
+  for item in a:items
+    if item.kind ==# 'connection'
+      call add(edit_items, item)
+    endif
+  endfor
+  call setbufvar(bufnr, 'oberon_graph_edit_items', edit_items)
   if current != winid && win_id2win(current) > 0
     call win_gotoid(current)
   endif
@@ -1732,6 +3209,7 @@ function! s:RenderPage(page_key, focus_key) abort
     let focus_key = ''
   endif
   let b:oberon_graph_page = page_key
+  unlet! b:oberon_graph_fallback
 
   if page_key ==# 'overview'
     call s:RenderOverview(b:oberon_graph_model, winid)
@@ -1780,6 +3258,7 @@ function! s:PrepareModel() abort
   let b:oberon_graph_model = s:BuildModel()
   let b:oberon_graph_pages = {}
   let b:oberon_graph_group_specs = {}
+  let b:oberon_graph_edit_items = []
   for page in b:oberon_graph_model.pages
     let page.mode = 'root'
     let b:oberon_graph_pages[page.key] = page
@@ -1992,6 +3471,8 @@ function! oberon#graph#Activate() abort
     call s:Navigate(item.target_page, get(item, 'target_comp', ''))
   elseif item.kind ==# 'external'
     echo 'Oberon graph: external module ' . item.label
+  elseif item.kind ==# 'connection'
+    echo 'Oberon graph: press d to remove ' . item.source . ' -> ' . item.target
   endif
 endfunction
 

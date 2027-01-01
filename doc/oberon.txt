@@ -28,6 +28,21 @@ SETTINGS
   Preferred formatter line width. A buffer-local b:oberon_format_width
   overrides it. Default: 80.
 
+*g:oberon_graph_engine*
+  Layout engine for module diagrams: 'auto' (Graphviz when dot is available,
+  otherwise the built-in renderer), 'graphviz', or 'legacy'. Default: 'auto'.
+
+*g:oberon_graph_debounce*
+  Delay in milliseconds before refreshing a live OberonArchitect sketch.
+  Default: 250.
+
+*g:oberon_graph_max_blocks*
+  Maximum number of blocks shown on one diagram page before collapsing levels
+  into groups. Default: 20.
+
+*g:oberon_graph_ascii*
+  Set to 1 to force ASCII borders and arrows. Default: 0.
+
 Oberon buffers use TAB indentation and do not override 'tabstop' or
 'shiftwidth'; their configured values are kept.
 
@@ -64,6 +79,23 @@ COMMANDS
   statements in the module body are indented by one TAB.
   Redundant parentheses are removed, as are optional trailing semicolons from
   statements and record fields.
+
+:OberonGraph
+  Open the dependency diagram overview. Module pages and OberonArchitect
+  previews use Graphviz layout when 'dot' is available, with automatic
+  fallback to the built-in text renderer. Press Enter or double-click to
+  follow a page, group, cycle, portal, or module; Backspace returns to the
+  previous page; q closes the diagram. On a module page, a on a module block
+  adds an IMPORT and d on a Connections: line removes it.
+
+:OberonGraphHere
+  Open a two-hop neighbourhood around the current module.
+
+:OberonArchitect
+  Preview a sketch using Module --> Dependency lines and offer to create
+  missing .mod files. Choose Edit to keep the preview open; sketch changes
+  refresh automatically, while a and d edit connections in the sketch. Press
+  y to apply and n to close the preview.
 
 :OberonRefresh
   Clear the metadata cache and refresh the module tree.

@@ -42,13 +42,19 @@ let g:oberon_tree_autoopen = 0
 let g:oberon_tree_width = 32
 let g:oberon_graph_max_blocks = 20
 let g:oberon_graph_ascii = 0
+let g:oberon_graph_engine = 'auto'
+let g:oberon_graph_debounce = 250
 let g:oberon_format_width = 80
 ```
 
 `g:oberon_tree_autoopen = 1` opens the tree when entering an Oberon buffer.
 `g:oberon_graph_max_blocks` controls how many blocks a diagram page shows
 before collapsing levels into groups. `g:oberon_graph_ascii = 1` forces ASCII
-borders and arrows. `g:oberon_format_width` sets the preferred formatter
+borders and arrows. `g:oberon_graph_engine` selects the layout engine:
+`auto` uses Graphviz when `dot` is available and falls back to the built-in
+text renderer otherwise, `graphviz` requests Graphviz, and `legacy` forces the
+built-in renderer. `g:oberon_graph_debounce` sets the live sketch refresh
+delay in milliseconds. `g:oberon_format_width` sets the preferred formatter
 width; `b:oberon_format_width` overrides it for one buffer. Oberon buffers
 use TAB indentation (`noexpandtab`) and do not override `tabstop` or
 `shiftwidth`.
@@ -77,17 +83,23 @@ mode with `:'<,'>OberonCommentToggle`; no key is bound by default.
 Write an architecture sketch using `Module --> Dependency` lines, optionally
 under a `Connections:` heading, select the lines in visual mode, and run
 `:OberonArchitect`. Without a range the command reads the whole current
-buffer. The plugin shows the diagram on a temporary preview, asks whether to
-implement the modules, and creates missing `.mod` files in the current
-directory. Existing modules with any supported extension are left untouched;
-the new modules contain an `IMPORT` clause for their dependencies. Self-imports
-and import cycles are rejected before the preview is shown.
+buffer. The plugin shows the Graphviz diagram on a temporary preview and asks
+whether to implement the modules. Choose `Edit` to keep the preview open:
+changes in the sketch refresh the diagram after a short debounce, and `a`/`d`
+in the preview add or remove `Module --> Dependency` connections. Press `y`
+to create missing `.mod` files in the current directory or `n` to close the
+preview. Existing modules with any supported extension are left untouched;
+the new modules contain an `IMPORT` clause for their dependencies.
+Self-imports and import cycles are rejected.
 
 In the diagram, `Enter` or double-click follows the selected page, level group,
 cycle, portal, or module. `Backspace` returns to the previous diagram page, and
-`q` closes the diagram.
-Dependencies are drawn as arrows between module blocks. `OberonGraphHere`
-places the current module in a two-hop neighbourhood. Pages larger than
+`q` closes the diagram. On a module page, `a` on a module block adds an
+`IMPORT`, and `d` on a line under `Connections:` removes it. Changes are written
+to the module buffer (and saved immediately when the buffer was clean). Graphviz
+supplies the layout for module pages and the architecture sketch; the built-in
+renderer remains available as a fallback. `OberonGraphHere` places the current
+module in a two-hop neighbourhood. Pages larger than
 `g:oberon_graph_max_blocks` first show level groups; entering a group shows
 its modules and links to modules on other pages.
 

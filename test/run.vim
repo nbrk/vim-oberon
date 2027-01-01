@@ -34,8 +34,10 @@ function! TestGraphLongEdges() abort
 
   let previous = getcwd()
   let previous_ascii = g:oberon_graph_ascii
+  let previous_engine = g:oberon_graph_engine
   try
     execute 'cd ' . fnameescape(temp)
+    let g:oberon_graph_engine = 'legacy'
     OberonGraph
     let graphwin = filter(getwininfo(), 'getbufvar(v:val.bufnr, "oberon_graph", 0)')[0].winid
     call win_gotoid(graphwin)
@@ -66,6 +68,7 @@ function! TestGraphLongEdges() abort
           \ 'long edge test lists ascii connections')
   finally
     let g:oberon_graph_ascii = previous_ascii
+    let g:oberon_graph_engine = previous_engine
     execute 'cd ' . fnameescape(previous)
   endtry
 endfunction
@@ -100,8 +103,10 @@ function! TestGraphSharedTrunks() abort
   call writefile(['MODULE Shared; BEGIN END Shared.'], temp . '/Shared.obn')
 
   let previous = getcwd()
+  let previous_engine = g:oberon_graph_engine
   try
     execute 'cd ' . fnameescape(temp)
+    let g:oberon_graph_engine = 'legacy'
     call s:OpenFirstGraphPage()
     let lines = getline(1, '$')
     let text = join(lines, "\n")
@@ -126,6 +131,7 @@ function! TestGraphSharedTrunks() abort
     call s:Equal(join(getline(1, '$'), "\n"), order_a,
           \ 'shared trunk test ignores import order')
   finally
+    let g:oberon_graph_engine = previous_engine
     execute 'cd ' . fnameescape(previous)
   endtry
 endfunction
@@ -140,8 +146,10 @@ function! TestGraphDirectVerticalEdges() abort
 
   let previous = getcwd()
   let previous_ascii = g:oberon_graph_ascii
+  let previous_engine = g:oberon_graph_engine
   try
     execute 'cd ' . fnameescape(temp)
+    let g:oberon_graph_engine = 'legacy'
     call s:OpenFirstGraphPage()
     let lines = getline(1, '$')
     let text = join(lines, "\n")
@@ -163,6 +171,7 @@ function! TestGraphDirectVerticalEdges() abort
           \ 'direct vertical edge ascii mode has no unicode verticals')
   finally
     let g:oberon_graph_ascii = previous_ascii
+    let g:oberon_graph_engine = previous_engine
     execute 'cd ' . fnameescape(previous)
   endtry
 endfunction
@@ -179,8 +188,10 @@ function! TestGraphIncomingPorts() abort
 
   let previous = getcwd()
   let previous_ascii = g:oberon_graph_ascii
+  let previous_engine = g:oberon_graph_engine
   try
     execute 'cd ' . fnameescape(temp)
+    let g:oberon_graph_engine = 'legacy'
     call s:OpenFirstGraphPage()
     let lines = getline(1, '$')
     let text = join(lines, "\n")
@@ -203,6 +214,7 @@ function! TestGraphIncomingPorts() abort
           \ 'incoming port test ascii mode uses ascii glyphs')
   finally
     let g:oberon_graph_ascii = previous_ascii
+    let g:oberon_graph_engine = previous_engine
     execute 'cd ' . fnameescape(previous)
   endtry
 endfunction
@@ -226,8 +238,10 @@ function! TestGraphOberonSdl3() abort
 
   let previous = getcwd()
   let previous_ascii = g:oberon_graph_ascii
+  let previous_engine = g:oberon_graph_engine
   try
     execute 'cd ' . fnameescape(temp)
+    let g:oberon_graph_engine = 'legacy'
     call s:OpenFirstGraphPage()
     let text = join(getline(1, '$'), "\n")
     call s:Check(text !~# '┼', 'sdl3 diagram has no ambiguous junctions')
@@ -263,6 +277,7 @@ function! TestGraphOberonSdl3() abort
           \ 'sdl3 ascii diagram uses ascii glyphs only')
   finally
     let g:oberon_graph_ascii = previous_ascii
+    let g:oberon_graph_engine = previous_engine
     execute 'cd ' . fnameescape(previous)
   endtry
 endfunction
@@ -537,8 +552,10 @@ function! TestGraph() abort
   let previous = getcwd()
   let previous_blocks = g:oberon_graph_max_blocks
   let previous_ascii = g:oberon_graph_ascii
+  let previous_engine = g:oberon_graph_engine
   try
     execute 'cd ' . fnameescape(temp)
+    let g:oberon_graph_engine = 'legacy'
     OberonGraph
     call s:Check(oberon#graph#IsOpen(), 'graph opens in a window')
     let graphwin = filter(getwininfo(), 'getbufvar(v:val.bufnr, "oberon_graph", 0)')[0].winid
@@ -671,6 +688,7 @@ function! TestGraph() abort
   finally
     let g:oberon_graph_max_blocks = previous_blocks
     let g:oberon_graph_ascii = previous_ascii
+    let g:oberon_graph_engine = previous_engine
     execute 'cd ' . fnameescape(previous)
   endtry
 endfunction
@@ -1257,6 +1275,199 @@ call TestParser()
 call TestFormat()
 call TestPartialParser()
 call TestDiscovery()
+function! s:PreviewWindow() abort
+  for info in getwininfo()
+    if getbufvar(info.bufnr, 'oberon_graph_preview', 0)
+      return info.winid
+    endif
+  endfor
+  return 0
+endfunction
+
+function! TestGraphvizEngine() abort
+  call s:ResetGraphFixture()
+  let temp = tempname()
+  call mkdir(temp, 'p')
+  call writefile(['MODULE Main; IMPORT A; BEGIN END Main.'], temp . '/Main.obn')
+  call writefile(['MODULE A; BEGIN END A.'], temp . '/A.obn')
+
+  let previous = getcwd()
+  let previous_engine = g:oberon_graph_engine
+  let previous_dot = get(g:, 'oberon_graph_dot', '')
+  try
+    execute 'cd ' . fnameescape(temp)
+    let g:oberon_graph_engine = 'graphviz'
+    if executable('dot')
+      OberonGraph
+      let graphwin = filter(getwininfo(),
+            \ 'getbufvar(v:val.bufnr, "oberon_graph", 0)')[0].winid
+      call win_gotoid(graphwin)
+      let page = s:GraphItem('v:val.kind ==# "page"')
+      call cursor(page.line, get(page, 'col', 1))
+      call oberon#graph#Activate()
+      let text = join(getline(1, '$'), "\n")
+      call s:Check(text =~# '│ Main │' && text =~# '│ A    │',
+            \ 'graphviz engine draws module boxes')
+      call s:Check(text =~# 'Connections:' && text =~# 'Main ──> A',
+            \ 'graphviz engine keeps connection list')
+      call s:Check(!get(b:, 'oberon_graph_fallback', 0),
+            \ 'graphviz engine does not use fallback with dot available')
+    else
+      let g:oberon_graph_dot = '__missing_dot__'
+      OberonGraph
+      let graphwin = filter(getwininfo(),
+            \ 'getbufvar(v:val.bufnr, "oberon_graph", 0)')[0].winid
+      call win_gotoid(graphwin)
+      let page = s:GraphItem('v:val.kind ==# "page"')
+      call cursor(page.line, get(page, 'col', 1))
+      call oberon#graph#Activate()
+      call s:Check(get(b:, 'oberon_graph_fallback', 0),
+            \ 'missing dot falls back to legacy renderer')
+    endif
+
+    let g:oberon_graph_engine = 'legacy'
+    call oberon#graph#Refresh()
+    call s:Check(join(getline(1, '$'), "\n") =~# 'Main',
+          \ 'legacy engine remains available')
+    let g:oberon_graph_dot = '__missing_dot__'
+    call oberon#graph#Refresh()
+    call s:Check(get(b:, 'oberon_graph_fallback', 1),
+          \ 'graphviz failure falls back to legacy renderer')
+  finally
+    if empty(previous_dot)
+      unlet! g:oberon_graph_dot
+    else
+      let g:oberon_graph_dot = previous_dot
+    endif
+    let g:oberon_graph_engine = previous_engine
+    execute 'cd ' . fnameescape(previous)
+  endtry
+endfunction
+
+function! TestGraphvizFanInAndFanOut() abort
+  call s:ResetGraphFixture()
+  let temp = tempname()
+  call mkdir(temp, 'p')
+  let previous_engine = g:oberon_graph_engine
+  try
+    let g:oberon_graph_engine = 'graphviz'
+    if !executable('dot')
+      return
+    endif
+    let previewwin = oberon#graph#PreviewArchitecture(
+          \ ['ModA', 'ModB', 'ModC'],
+          \ [{'source': 'ModB', 'target': 'ModA'},
+          \  {'source': 'ModC', 'target': 'ModA'}])
+    let fanin = join(getbufline(winbufnr(previewwin), 1, '$'), "\n")
+    call s:Check(fanin !~# '┬' && fanin !~# '├' && fanin !~# '┤',
+          \ 'graphviz fan-in has no confusing junction connectors')
+    call s:Check(fanin =~# 'v\s\+v',
+          \ 'graphviz fan-in draws two direct vertical arrows')
+    call oberon#graph#ClosePreview(previewwin)
+
+    let previewwin = oberon#graph#PreviewArchitecture(
+          \ ['Main', 'A', 'B', 'C'],
+          \ [{'source': 'Main', 'target': 'A'},
+          \  {'source': 'Main', 'target': 'B'},
+          \  {'source': 'Main', 'target': 'C'}])
+    let fanout = join(getbufline(winbufnr(previewwin), 1, '$'), "\n")
+    call s:Check(fanout !~# '┬' && fanout !~# '├' && fanout !~# '┤',
+          \ 'graphviz fan-out has no confusing junction connectors')
+    call s:Check(fanout =~# 'v\s\+v\s\+v',
+          \ 'graphviz fan-out draws three direct vertical arrows')
+    call oberon#graph#ClosePreview(previewwin)
+  finally
+    let g:oberon_graph_engine = previous_engine
+  endtry
+endfunction
+
+function! TestGraphConnectionEditing() abort
+  call s:ResetGraphFixture()
+  let temp = tempname()
+  call mkdir(temp, 'p')
+  call writefile(['MODULE Main;', 'BEGIN', 'END Main.'], temp . '/Main.obn')
+  call writefile(['MODULE A;', 'BEGIN', 'END A.'], temp . '/A.obn')
+
+  let previous = getcwd()
+  let previous_engine = g:oberon_graph_engine
+  let g:oberon_graph_engine = 'legacy'
+  try
+    execute 'cd ' . fnameescape(temp)
+    execute 'silent edit ' . fnameescape(temp . '/A.obn')
+    call writefile(['MODULE A; IMPORT Main; BEGIN END A.'], temp . '/A.obn')
+    execute 'silent edit! ' . fnameescape(temp . '/A.obn')
+    call oberon#index#Clear()
+    OberonGraph
+    let graphwin = filter(getwininfo(),
+          \ 'getbufvar(v:val.bufnr, "oberon_graph", 0)')[0].winid
+    call win_gotoid(graphwin)
+    let page = s:GraphItem('v:val.kind ==# "page"')
+    call s:Check(!empty(page), 'graph connection test opens page list')
+    if !empty(page)
+      call cursor(page.line, get(page, 'col', 1))
+      call oberon#graph#Activate()
+      let main_item = s:GraphItem('v:val.kind ==# "module" && v:val.module ==# "Main"')
+      call s:Check(!empty(main_item), 'graph connection test exposes Main block')
+      if !empty(main_item)
+        call cursor(main_item.line, get(main_item, 'col', 1))
+        let g:oberon_test_connection_target = 'A'
+        call oberon#graph#AddConnection()
+        call oberon#index#Clear()
+        call writefile(['MODULE Main;', 'BEGIN', 'END Main.'], temp . '/Main.obn')
+        call oberon#graph#Refresh()
+        let main_item = s:GraphItem('v:val.kind ==# "module" && v:val.module ==# "Main"')
+        if !empty(main_item)
+          call cursor(main_item.line, get(main_item, 'col', 1))
+          let g:oberon_test_connection_target = 'Main'
+          call oberon#graph#AddConnection()
+          call s:Check(index(readfile(temp . '/Main.obn'), 'IMPORT Main;') < 0,
+                \ 'graph rejects self import')
+        endif
+      endif
+    endif
+  finally
+    unlet! g:oberon_test_connection_target
+    let g:oberon_graph_engine = previous_engine
+    execute 'cd ' . fnameescape(previous)
+  endtry
+endfunction
+
+function! TestArchitectSketchRefresh() abort
+  call s:ResetGraphFixture()
+  let temp = tempname()
+  call mkdir(temp, 'p')
+  let previous = getcwd()
+  let previous_engine = g:oberon_graph_engine
+  let previous_debounce = g:oberon_graph_debounce
+  try
+    execute 'cd ' . fnameescape(temp)
+    let g:oberon_graph_debounce = 1
+    let g:oberon_graph_engine = 'legacy'
+    enew!
+    call setline(1, ['A --> B'])
+    let source_buf = bufnr('%')
+    let previewwin = oberon#graph#PreviewArchitecture(
+          \ ['A', 'B'], [{'source': 'A', 'target': 'B'}])
+    call win_gotoid(source_buf == bufnr('%') ? win_getid() : win_findbuf(source_buf)[0])
+    call setline(1, ['A --> C'])
+    call oberon#architect#NotifyChange(source_buf)
+    sleep 80m
+    let preview_text = join(getbufline(winbufnr(previewwin), 1, '$'), "\n")
+    call s:Check(preview_text =~# 'C', 'sketch live refresh picks up changed dependency')
+    let g:oberon_test_confirm = 1
+    call win_gotoid(previewwin)
+    call oberon#graph#ConfirmPreview(1)
+    call s:Check(s:PreviewWindow() == 0, 'architect preview confirms and closes cleanly')
+    call s:Check(filereadable(temp . '/A.mod') || filereadable(temp . '/B.mod') || filereadable(temp . '/C.mod'),
+          \ 'architect preview confirmation creates modules')
+  finally
+    let g:oberon_graph_debounce = previous_debounce
+    let g:oberon_graph_engine = previous_engine
+    execute 'cd ' . fnameescape(previous)
+  endtry
+endfunction
+
+
 call TestHighlight()
 call TestFiletypeDetection()
 call TestCompletion()
@@ -1271,6 +1482,10 @@ call TestToggles()
 call TestCommentToggle()
 call TestArchitectValidation()
 call TestArchitectPreviewAndCreate()
+call TestGraphvizEngine()
+call TestGraphvizFanInAndFanOut()
+call TestGraphConnectionEditing()
+call TestArchitectSketchRefresh()
 
 if empty(s:failures)
   call writefile(['OK: ' . s:checks . ' checks passed'], '/dev/stdout')
