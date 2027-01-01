@@ -872,9 +872,18 @@ function! TestArchitectPreviewAndCreate() abort
           \ 'architect closes only its preview with a regular graph open')
 
     let g:oberon_graph_ascii = 1
+    let tabs_before = tabpagenr('$')
+    let wins_before = len(getwininfo())
     let previewwin = oberon#graph#PreviewArchitecture(
           \ ['Base', 'MyMod'], [{'source': 'MyMod', 'target': 'Base'}])
     call win_gotoid(previewwin)
+    let preview_info = getwininfo(previewwin)[0]
+    call s:Check(tabpagenr('$') == tabs_before + 1,
+          \ 'architect preview opens in a separate tab')
+    call s:Check(len(filter(getwininfo(), 'v:val.tabnr == preview_info.tabnr')) == 1,
+          \ 'architect preview fills its tab')
+    call s:Check(preview_info.width == &columns && preview_info.height == &lines - 2,
+          \ 'architect preview covers the full screen')
     let diagram = join(getline(1, '$'), "\n")
     call s:Check(diagram =~# 'Oberon Architect: Architecture', 'architect preview uses temporary graph title')
     call s:Check(diagram =~# 'MyMod' && diagram =~# 'Base' && diagram =~# '->',
@@ -883,6 +892,17 @@ function! TestArchitectPreviewAndCreate() abort
     let before_preview = len(getwininfo())
     call oberon#graph#ClosePreview(previewwin)
     call s:Check(len(getwininfo()) < before_preview, 'architect preview window closes cleanly')
+    call s:Check(tabpagenr('$') == tabs_before,
+          \ 'architect preview closes its tab cleanly')
+    call s:Check(win_getid() == sourcewin && len(getwininfo()) == wins_before,
+          \ 'architect preview restores the sketch window')
+
+    let previewwin = oberon#graph#PreviewArchitecture(
+          \ ['Base', 'MyMod'], [{'source': 'MyMod', 'target': 'Base'}])
+    call win_gotoid(previewwin)
+    call oberon#graph#Close()
+    call s:Check(tabpagenr('$') == tabs_before && win_getid() == sourcewin,
+          \ 'q closes the full-screen architect preview tab')
   finally
     let g:oberon_graph_ascii = previous_ascii
     if previous_confirm == -1
@@ -1448,12 +1468,15 @@ function! TestArchitectSketchRefresh() abort
     let source_buf = bufnr('%')
     let previewwin = oberon#graph#PreviewArchitecture(
           \ ['A', 'B'], [{'source': 'A', 'target': 'B'}])
-    call win_gotoid(source_buf == bufnr('%') ? win_getid() : win_findbuf(source_buf)[0])
+    let sourcewin = win_findbuf(source_buf)[0]
+    call win_gotoid(sourcewin)
     call setline(1, ['A --> C'])
     call oberon#architect#NotifyChange(source_buf)
     sleep 80m
     let preview_text = join(getbufline(winbufnr(previewwin), 1, '$'), "\n")
     call s:Check(preview_text =~# 'C', 'sketch live refresh picks up changed dependency')
+    call s:Check(win_getid() == sourcewin && tabpagenr() == win_id2tabwin(sourcewin)[0],
+          \ 'sketch live refresh keeps focus in the sketch tab')
     let g:oberon_test_confirm = 1
     call win_gotoid(previewwin)
     call oberon#graph#ConfirmPreview(1)

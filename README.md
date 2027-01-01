@@ -84,7 +84,8 @@ Write an architecture sketch using `Module --> Dependency` lines, optionally
 under a `Connections:` heading, select the lines in visual mode, and run
 `:OberonArchitect`. Without a range the command reads the whole current
 buffer. The plugin shows the Graphviz diagram on a temporary preview and asks
-whether to implement the modules. Choose `Edit` to keep the preview open:
+whether to implement the modules. The preview opens in a full-screen tab, and
+closing it returns to the sketch. Choose `Edit` to keep the preview open:
 changes in the sketch refresh the diagram after a short debounce, and `a`/`d`
 in the preview add or remove `Module --> Dependency` connections. Press `y`
 to create missing `.mod` files in the current directory or `n` to close the

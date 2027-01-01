@@ -23,6 +23,10 @@ function! s:WindowFor(winid) abort
   return 0
 endfunction
 
+function! s:Reachable(winid) abort
+  return a:winid != 0 && win_id2tabwin(a:winid)[0] > 0
+endfunction
+
 function! s:FindSourceWindow(graphwin) abort
   for info in getwininfo()
     if info.tabnr == tabpagenr() && info.winid != a:graphwin &&
@@ -84,8 +88,7 @@ endfunction
 
 function! s:OpenPreviewWindow() abort
   let current = win_getid()
-  let height = max([5, min([18, &lines - 5])])
-  execute 'botright ' . height . 'new'
+  tabnew
   call s:ConfigurePreviewBuffer()
   let previewwin = win_getid()
   call win_gotoid(current)
@@ -97,26 +100,30 @@ function! s:ClosePreviewWindow(winid) abort
     return
   endif
   let current = win_getid()
+  let relation = getwinvar(a:winid, 'oberon_preview_model', {})
+  let source = get(relation, 'sourcewin', 0)
   let timer = getwinvar(a:winid, 'oberon_preview_timer', -1)
   if timer > 0 && exists('*timer_stop')
     call timer_stop(timer)
   endif
-  if current == a:winid
-    let source = s:FindSourceWindow(a:winid)
-    if source != 0
-      call win_gotoid(source)
-    endif
+  let [tabnr, winnr] = win_id2tabwin(a:winid)
+  if tabnr == 0
+    return
   endif
-  let timer = gettabvar(tabpagenr(), 'oberon_preview_timer', -1)
+  let timer = gettabvar(tabnr, 'oberon_preview_timer', -1)
   if timer > 0 && exists('*timer_stop')
     call timer_stop(timer)
   endif
-  let win_number = win_id2win(a:winid)
-  if win_number > 0
-    execute win_number . 'close!'
+  let tabwins = filter(getwininfo(), 'v:val.tabnr == tabnr')
+  if len(tabwins) == 1
+    execute 'tabclose! ' . tabnr
+  elseif s:WindowFor(a:winid)
+    call win_gotoid(a:winid)
+    execute winnr . 'close!'
   endif
-  if current != a:winid && win_id2win(current) > 0
-    call win_gotoid(current)
+  let target = current == a:winid ? source : current
+  if target != 0 && s:Reachable(target)
+    call win_gotoid(target)
   endif
 endfunction
 
@@ -196,7 +203,7 @@ function! oberon#graph#PreviewArchitecture(modules, edges) abort
         \ {'spec': deepcopy(spec), 'buffer': bufnr('%'),
         \  'range': [0, 0], 'sourcewin': sourcewin})
   call s:RenderArchitecture(spec, previewwin)
-  if win_id2win(previewwin) > 0
+  if s:Reachable(previewwin)
     call win_gotoid(previewwin)
     call cursor(1, 1)
   endif
@@ -1373,7 +1380,7 @@ function! s:GraphvizFallback(bundle) abort
     call s:RenderBlocks(a:bundle.title, a:bundle.blocks, a:bundle.model,
           \ get(a:bundle, 'mode', 'root'), a:bundle.winid, a:bundle.header)
   endif
-  if current != win_getid() && win_id2win(current) > 0
+  if current != win_getid() && s:Reachable(current)
     call win_gotoid(current)
   endif
 endfunction
@@ -1502,7 +1509,7 @@ function! s:PreviewAddConnection() abort
   if previewwin == 0
     return
   endif
-  if !win_id2win(previewwin)
+  if !s:Reachable(previewwin)
     return
   endif
   let saved = getwinvar(previewwin, 'oberon_preview_model', {})
@@ -3143,7 +3150,7 @@ function! s:RenderBuffer(lines, items, winid) abort
     endif
   endfor
   call setbufvar(bufnr, 'oberon_graph_edit_items', edit_items)
-  if current != winid && win_id2win(current) > 0
+  if current != winid && s:Reachable(current)
     call win_gotoid(current)
   endif
 endfunction
@@ -3232,7 +3239,7 @@ function! s:RenderPage(page_key, focus_key) abort
           \ 'Oberon Graph')
   endif
   call s:RestoreCursor(focus_key)
-  if current != winid && win_id2win(current) > 0
+  if current != winid && s:Reachable(current)
     call win_gotoid(current)
   endif
 endfunction
@@ -3397,7 +3404,7 @@ function! oberon#graph#Refresh() abort
     let previous_page = 'overview'
   endif
   call s:RenderPage(previous_page, previous_key)
-  if current != winid && win_id2win(current) > 0
+  if current != winid && s:Reachable(current)
     call win_gotoid(current)
   endif
 endfunction
@@ -3408,6 +3415,10 @@ endfunction
 
 function! oberon#graph#Close() abort
   if !get(b:, 'oberon_graph', 0)
+    return
+  endif
+  if get(b:, 'oberon_graph_preview', 0)
+    call s:ClosePreviewWindow(win_getid())
     return
   endif
   let winid = win_getid()
@@ -3486,14 +3497,14 @@ function! oberon#graph#Back() abort
     call win_gotoid(winid)
   endif
   if !exists('b:oberon_graph_history') || empty(b:oberon_graph_history)
-    if current != winid && win_id2win(current) > 0
+    if current != winid && s:Reachable(current)
       call win_gotoid(current)
     endif
     return
   endif
   let entry = remove(b:oberon_graph_history, -1)
   call s:RenderPage(entry.page, entry.key)
-  if current != winid && win_id2win(current) > 0
+  if current != winid && s:Reachable(current)
     call win_gotoid(current)
   endif
 endfunction

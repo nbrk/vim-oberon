@@ -269,7 +269,7 @@ function! oberon#architect#ApplyPreview(winid, confirmed) abort
   let relation = getwinvar(a:winid, 'oberon_preview_model', {})
   let sourcewin = get(relation, 'sourcewin', win_getid())
   call oberon#graph#ClosePreview(a:winid)
-  if win_id2win(sourcewin) > 0
+  if sourcewin != 0 && win_id2tabwin(sourcewin)[0] > 0
     call win_gotoid(sourcewin)
   endif
   if !a:confirmed
@@ -324,7 +324,7 @@ function! s:RunPreview(sketch, sourcewin, source_buf, range_start, range_end) ab
   if choice !=# 'edit'
     call win_gotoid(a:sourcewin)
     call oberon#graph#ClosePreview(previewwin)
-  elseif win_id2win(a:sourcewin) > 0
+  elseif a:sourcewin != 0 && win_id2tabwin(a:sourcewin)[0] > 0
     call win_gotoid(a:sourcewin)
   endif
   return choice

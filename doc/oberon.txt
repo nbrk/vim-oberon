@@ -92,10 +92,11 @@ COMMANDS
   Open a two-hop neighbourhood around the current module.
 
 :OberonArchitect
-  Preview a sketch using Module --> Dependency lines and offer to create
-  missing .mod files. Choose Edit to keep the preview open; sketch changes
-  refresh automatically, while a and d edit connections in the sketch. Press
-  y to apply and n to close the preview.
+  Preview a sketch using Module --> Dependency lines in a full-screen tab
+  and offer to create missing .mod files. Closing the preview returns to
+  the sketch. Choose Edit to keep the preview open; sketch changes refresh
+  automatically, while a and d edit connections in the sketch. Press y to
+  apply and n to close the preview.
 
 :OberonRefresh
   Clear the metadata cache and refresh the module tree.
